@@ -1,6 +1,6 @@
 # Status — PAPORWERK Scope
 
-_Last updated: 2026-12-05 09:56 UTC_
+_Last updated: 2026-12-05 10:25 UTC_
 
 ## Done (verified by type check + 277 automated tests)
 - Foundation: schema (25 tables), contracts, auth (register/login/sessions), roles, tenant isolation helpers, private signed media, AI metering with hard limits, Postgres job queue, decimal pricing engine.
@@ -12,8 +12,12 @@ _Last updated: 2026-12-05 09:56 UTC_
 - Documents: 9 kinds, snapshots + SHA-256, revisions & approval, branded PDF, print view, CSV, share links with acknowledgment records, full org export.
 - Public website: home, features, examples (fictional), pricing, FAQ, support, privacy, terms, limitations.
 
+## Verified end to end (production build, headless Chrome, iPhone 13 viewport) — tests/e2e/flow1-3.mjs
+Register → create walkthrough project with new property → typed walkthrough note → 6 scope items (2 flagged) + 1 observation → photo upload → scope review → pricing page → generate Scope of Work → approve → PDF (2 pages, branded, integrity hash) → share link → customer acknowledgment recorded → regenerate Rev 2 → CSV export → full org ZIP export. No console/page errors.
+
 ## Not yet verified
-- Nothing has been exercised in a real browser yet; production build not yet run.
+- Real microphone recording + live speech recognition (headless has no speech engine; typed path verified).
+- Desktop layouts only spot-checked.
 - Paid AI providers untested (no keys; intentionally disabled).
 - HEIC iPhone photos rejected with a message (sharp can't decode).
 

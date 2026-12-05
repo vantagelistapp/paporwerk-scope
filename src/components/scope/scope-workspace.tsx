@@ -294,8 +294,8 @@ function ItemCard({ projectId, item: it, canEdit, pending, onQuantity, onConfirm
           className="mt-3 flex gap-2"
           onSubmit={(e) => { e.preventDefault(); if (qty.trim()) onQuantity(qty.trim(), unit || null); }}
         >
-          <Input inputMode="decimal" placeholder="Quantity" aria-label="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} className="h-11 flex-1" />
-          <Select aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="h-11 w-28">
+          <Input inputMode="decimal" placeholder="Quantity" aria-label="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} className="h-11 min-w-0 flex-1" />
+          <Select aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="h-11 w-28 shrink-0">
             <option value="">Unit</option>
             {UNITS.map((u) => <option key={u} value={u}>{UNIT_LABELS[u].short}</option>)}
             {it.unit && !(UNITS as readonly string[]).includes(it.unit) ? <option value={it.unit}>{it.unit}</option> : null}

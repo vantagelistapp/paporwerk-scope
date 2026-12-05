@@ -1,0 +1,27 @@
+import { chromium, devices } from "@playwright/test";
+const BASE = process.env.BASE ?? "http://localhost:3100";
+const [,, projectUrl] = process.argv;
+const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome" });
+const ctx = await browser.newContext({ ...devices["iPhone 13"], baseURL: BASE, storageState: "/tmp/state.json" });
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+page.on("console", (m) => m.type() === "error" && errors.push("console: " + m.text()));
+await page.goto(projectUrl);
+await page.getByRole("button", { name: /Type a note/ }).click();
+await page.getByLabel("Note").fill("Master bathroom, replace the vanity, repair the drywall behind it, paint the entire bathroom, and replace approximately twelve feet of baseboard. Kitchen: there is a water stain on the ceiling near the sink, replace 3 outlets and install 40 square feet of tile backsplash.");
+await page.getByRole("button", { name: /Save note/ }).click();
+await page.waitForTimeout(4000);
+await page.screenshot({ path: "/tmp/shots/04-after-note.png", fullPage: true });
+// photo upload via library input
+const inputs = page.locator('input[type="file"][accept^="image"]');
+console.log("image inputs", await inputs.count());
+await inputs.last().setInputFiles("/tmp/wall.jpg");
+await page.waitForTimeout(5000);
+await page.screenshot({ path: "/tmp/shots/05-after-photo.png", fullPage: true });
+const scopeUrl = projectUrl.replace(/\/capture.*$/, "/scope");
+await page.goto(scopeUrl);
+await page.waitForTimeout(1500);
+await page.screenshot({ path: "/tmp/shots/06-scope.png", fullPage: true });
+console.log(errors.join("\n") || "no errors");
+await browser.close();

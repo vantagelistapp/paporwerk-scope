@@ -31,9 +31,8 @@ npm test
 | Resume after usage-limit reset | ⚠️ cannot be tested ahead of time; hourly retry is the fallback |
 
 ## Next executable action
-1. Consolidate migrations (lanes used `db:push`): regenerate `drizzle/0000_init.sql`, migrate fresh DBs, run seed + full tests.
-2. `npm run build` (production) and fix errors.
-3. Run the app and verify the acceptance flow end to end in a mobile viewport with Playwright: register → create property/project → capture (typed note + audio upload) → photos → scope items → correct → pricing → generate PDF → approve → revise → share link → acknowledgment → org export.
-4. Fix integration issues found; swap Lane I's local `groupScopeItems` for `src/lib/scope/group.ts`; add `outputFileTracingIncludes` for Geist fonts; HTTP Range support in `/api/media`.
-5. Update docs/CONTRACTS.md with lane schema changes.
-6. Deployment prep (Dockerfile/railway config) — actual deploy blocked on John (GitHub repo + Railway access + secrets).
+DONE: consolidated migration, production build, e2e acceptance flow (see STATUS), groupScopeItems swap, font tracing, media Range support.
+1. Deployment prep: Dockerfile, railway.json, start script running migrations + seed, health endpoint, worker process. Deploy itself blocked on John (GitHub + Railway + secrets).
+2. docs/CONTRACTS.md with lane schema changes (transcripts processing cols, scope_items.is_credit, templates system_key unique).
+3. Polish: property name duplicates address in documents when name==address; desktop layout spot-check; security review pass.
+4. Convert tests/e2e/flow*.mjs into one Playwright test (`CHROME_PATH=/usr/bin/google-chrome`).

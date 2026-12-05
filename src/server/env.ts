@@ -47,7 +47,7 @@ let cached: Env | null = null;
 export function env(): Env {
   if (cached) return cached;
   const parsed = schema.parse(process.env);
-  if (parsed.NODE_ENV === "production" && parsed.APP_SECRET.startsWith("dev-only")) {
+  if (parsed.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build" && parsed.APP_SECRET.startsWith("dev-only")) {
     throw new Error("APP_SECRET must be set in production");
   }
   cached = parsed;

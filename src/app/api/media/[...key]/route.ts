@@ -21,9 +21,26 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ key:
   }
   const ext = key.split(".").pop()?.toLowerCase() ?? "";
   const dl = u.searchParams.get("dl");
+  const type = TYPES[ext] ?? "application/octet-stream";
+  // HTTP Range support (Safari requires it for <audio>/<video> playback).
+  const range = req.headers.get("range");
+  const m = range?.match(/^bytes=(\d*)-(\d*)$/);
+  if (m && (m[1] || m[2])) {
+    const size = body.length;
+    let start = m[1] ? Number(m[1]) : size - Number(m[2]);
+    let end = m[1] && m[2] ? Number(m[2]) : size - 1;
+    start = Math.max(0, start);
+    end = Math.min(end, size - 1);
+    if (start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+    return new Response(new Uint8Array(body.subarray(start, end + 1)), {
+      status: 206,
+      headers: { "Content-Type": type, "Content-Range": `bytes ${start}-${end}/${size}`, "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1), "Cache-Control": "private, max-age=3000", "X-Content-Type-Options": "nosniff" },
+    });
+  }
   return new Response(new Uint8Array(body), {
     headers: {
-      "Content-Type": TYPES[ext] ?? "application/octet-stream",
+      "Content-Type": type,
+      "Accept-Ranges": "bytes",
       "Cache-Control": "private, max-age=3000",
       "X-Content-Type-Options": "nosniff",
       ...(dl ? { "Content-Disposition": `attachment; filename="${dl.replace(/[^A-Za-z0-9._ -]/g, "_")}"` } : {}),

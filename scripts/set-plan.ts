@@ -36,7 +36,7 @@ async function main() {
       const from = cur.rows[0].plan;
       await client.query("update organizations set plan = $2, updated_at = now() where id = $1", [orgId, plan]);
       await client.query(
-        "insert into audit_events (org_id, action, entity_type, entity_id, metadata) values ($1, 'organization.plan_change', 'organization', $1, $2)",
+        "insert into audit_events (org_id, action, entity_type, entity_id, metadata) values ($1::uuid, 'organization.plan_change', 'organization', $1::text, $2)",
         [orgId, JSON.stringify({ from, to: plan, via: "operator_cli" })],
       );
       await client.query("commit");
