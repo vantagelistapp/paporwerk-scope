@@ -108,7 +108,7 @@ export async function createProject(ctx: OrgContext, input: z.input<typeof Proje
       .insert(projects)
       .values({ ...d, customerId: d.customerId ?? prop?.customerId ?? null, orgId: ctx.orgId, referenceNumber: ref, createdBy: ctx.userId, status: "active" })
       .returning();
-    await audit(ctx, "project.create", { type: "project", id: p.id }, { mode: d.mode }, tx);
+    await audit(ctx, "project.create", { type: "project", id: p.id }, { mode: d.mode, projectId: p.id }, tx);
     return p;
   });
 }
@@ -163,7 +163,7 @@ export async function updateProject(ctx: OrgContext, id: string, input: Partial<
   if (d.propertyId) await owned(ctx, properties, d.propertyId, "Property");
   if (d.customerId) await owned(ctx, customers, d.customerId, "Customer");
   const [p] = await db.update(projects).set({ ...d, ...(status ? { status } : {}), ...(organizeBy ? { organizeBy } : {}), updatedAt: new Date() }).where(inOrg(ctx, projects, eq(projects.id, id))).returning();
-  await audit(ctx, "project.update", { type: "project", id }, { fields: Object.keys(input) });
+  await audit(ctx, "project.update", { type: "project", id }, { fields: Object.keys(input), projectId: id });
   return p;
 }
 
@@ -214,7 +214,7 @@ export async function startWalkthrough(ctx: OrgContext, projectId: string, input
   const kind = input.kind ?? (p.mode === "condition_report" ? "condition" : p.mode === "punch_list" ? "punch" : p.mode === "project_documentation" ? "progress" : "walkthrough");
   const title = input.title?.trim() || `${kind === "condition" ? "Condition survey" : kind === "progress" ? "Site visit" : "Walkthrough"} — ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
   const [w] = await db.insert(walkthroughs).values({ orgId: ctx.orgId, projectId, kind, title, conditionContext: input.conditionContext ?? null, createdBy: ctx.userId }).returning();
-  await audit(ctx, "walkthrough.start", { type: "walkthrough", id: w.id });
+  await audit(ctx, "walkthrough.start", { type: "walkthrough", id: w.id }, { projectId });
   return w;
 }
 export async function completeWalkthrough(ctx: OrgContext, id: string) {

@@ -671,6 +671,7 @@ export const auditEvents = pgTable(
     id: id(),
     orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    projectId: uuid("project_id"), // denormalized for project activity feeds (no FK: survives deletes)
     action: text("action").notNull(), // e.g. "scope_item.update"
     entityType: text("entity_type"),
     entityId: text("entity_id"),
@@ -678,7 +679,7 @@ export const auditEvents = pgTable(
     ip: text("ip"),
     createdAt: createdAt(),
   },
-  (t) => [index("audit_events_org_idx").on(t.orgId, t.createdAt)],
+  (t) => [index("audit_events_org_idx").on(t.orgId, t.createdAt), index("audit_events_project_idx").on(t.projectId, t.createdAt)],
 );
 
 export const aiUsage = pgTable(

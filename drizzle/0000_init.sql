@@ -52,6 +52,7 @@ CREATE TABLE "audit_events" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"org_id" uuid,
 	"user_id" uuid,
+	"project_id" uuid,
 	"action" text NOT NULL,
 	"entity_type" text,
 	"entity_id" text,
@@ -588,6 +589,7 @@ CREATE INDEX "ai_usage_org_month_idx" ON "ai_usage" USING btree ("org_id","creat
 CREATE UNIQUE INDEX "annotations_photo_uq" ON "annotations" USING btree ("photo_id");--> statement-breakpoint
 CREATE INDEX "areas_project_idx" ON "areas" USING btree ("org_id","project_id");--> statement-breakpoint
 CREATE INDEX "audit_events_org_idx" ON "audit_events" USING btree ("org_id","created_at");--> statement-breakpoint
+CREATE INDEX "audit_events_project_idx" ON "audit_events" USING btree ("project_id","created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "change_orders_project_number_uq" ON "change_orders" USING btree ("project_id","number");--> statement-breakpoint
 CREATE INDEX "customers_org_idx" ON "customers" USING btree ("org_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "document_revisions_doc_rev_uq" ON "document_revisions" USING btree ("document_id","revision");--> statement-breakpoint
