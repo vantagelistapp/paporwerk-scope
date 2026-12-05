@@ -1,26 +1,117 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* PAPORWERK Scope design tokens. Light is default; .dark on <html> switches. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #f6f5f2;
+  --surface: #ffffff;
+  --surface-2: #f0eee9;
+  --surface-3: #e7e4dd;
+  --border: #dcd8cf;
+  --border-strong: #c3bdb0;
+  --text: #17191c;
+  --muted: #5c6168;
+  --subtle: #8a8f96;
+  --brand: #1f3a5f;
+  --brand-hover: #17304f;
+  --brand-fg: #ffffff;
+  --brand-soft: #e3e9f2;
+  --accent: #d9822b;
+  --accent-soft: #fbeedf;
+  --success: #1f7a4d;
+  --success-soft: #e1f2e8;
+  --warning: #9a6200;
+  --warning-soft: #fdf1d8;
+  --danger: #b42318;
+  --danger-soft: #fde8e6;
+  --info: #2160b8;
+  --info-soft: #e4eefb;
+  --ring: #3b6fb6;
+  --shadow: 0 1px 2px rgb(23 25 28 / 0.06), 0 1px 1px rgb(23 25 28 / 0.04);
+  --shadow-lg: 0 10px 30px -10px rgb(23 25 28 / 0.25);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0e1013;
+  --surface: #16191d;
+  --surface-2: #1d2126;
+  --surface-3: #262b31;
+  --border: #2b3037;
+  --border-strong: #3a4049;
+  --text: #eceef0;
+  --muted: #a3a9b1;
+  --subtle: #747b84;
+  --brand: #7fa7dc;
+  --brand-hover: #96b8e5;
+  --brand-fg: #0b1420;
+  --brand-soft: #1b2738;
+  --accent: #eaa15a;
+  --accent-soft: #33261a;
+  --success: #4cc38a;
+  --success-soft: #15291f;
+  --warning: #e3b341;
+  --warning-soft: #2c2412;
+  --danger: #f2766b;
+  --danger-soft: #331816;
+  --info: #7fb0f0;
+  --info-soft: #172436;
+  --ring: #7fa7dc;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 10px 30px -10px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --shadow-card: var(--shadow);
+  --shadow-pop: var(--shadow-lg);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  -webkit-tap-highlight-color: transparent;
 }
-
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .no-print {
+    display: none !important;
+  }
 }

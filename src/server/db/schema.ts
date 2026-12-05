@@ -1,0 +1,727 @@
+/**
+ * PAPORWERK Scope — database schema (contract version: see src/lib/contracts/version.ts)
+ *
+ * Rules:
+ *  - Every tenant-owned table carries `orgId` (NOT NULL, FK organizations) and every
+ *    query against it MUST be filtered by the caller's org (see src/server/tenancy.ts).
+ *  - Money and quantities are NUMERIC and are handled as strings in TS, converted to
+ *    Decimal (decimal.js) for arithmetic. Never use JS floats for money.
+ *  - Originals (photos, recordings, raw transcripts) are immutable. Edits live in
+ *    separate columns (editedText) or derived storage keys.
+ */
+import { sql } from "drizzle-orm";
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  integer,
+  boolean,
+  jsonb,
+  numeric,
+  uniqueIndex,
+  index,
+  primaryKey,
+  bigint,
+  date,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+const orgRef = () =>
+  uuid("org_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" });
+const money = (name: string) => numeric(name, { precision: 14, scale: 4 });
+const qty = (name: string) => numeric(name, { precision: 14, scale: 4 });
+const pct = (name: string) => numeric(name, { precision: 7, scale: 4 });
+
+/* ───────────────────────────── Identity & tenancy ───────────────────────────── */
+
+export const organizations = pgTable("organizations", {
+  id: id(),
+  name: text("name").notNull(),
+  plan: text("plan").notNull().default("free"), // PlanId
+  // Branding / document header
+  legalName: text("legal_name"),
+  email: text("email"),
+  phone: text("phone"),
+  website: text("website"),
+  addressLine1: text("address_line1"),
+  addressLine2: text("address_line2"),
+  city: text("city"),
+  region: text("region"),
+  postalCode: text("postal_code"),
+  country: text("country"),
+  licenseText: text("license_text"), // free-form, user-supplied; never generated
+  logoStorageKey: text("logo_storage_key"),
+  brandColor: text("brand_color").default("#1F3A5F"),
+  documentFooter: text("document_footer"),
+  defaultTaxRatePct: pct("default_tax_rate_pct").default("0"),
+  defaultMarkupPct: pct("default_markup_pct").default("0"),
+  defaultWastePct: pct("default_waste_pct").default("0"),
+  currency: text("currency").notNull().default("USD"),
+  // Hard AI spend ceiling override in micro-USD per month (null = plan default)
+  aiMonthlyLimitMicros: bigint("ai_monthly_limit_micros", { mode: "number" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    themePreference: text("theme_preference").default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("users_email_uq").on(sql`lower(${t.email})`)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member"), // owner | admin | member | viewer
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("memberships_org_user_uq").on(t.orgId, t.userId)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    // sha256(token) hex — raw token only lives in the cookie
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    userAgent: text("user_agent"),
+    ip: text("ip"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const passwordResets = pgTable("password_resets", {
+  id: text("id").primaryKey(), // sha256(token)
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/* ───────────────────────────── Customers & properties ───────────────────────────── */
+
+export const customers = pgTable(
+  "customers",
+  {
+    id: id(),
+    orgId: orgRef(),
+    name: text("name").notNull(),
+    company: text("company"),
+    email: text("email"),
+    phone: text("phone"),
+    addressLine1: text("address_line1"),
+    city: text("city"),
+    region: text("region"),
+    postalCode: text("postal_code"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("customers_org_idx").on(t.orgId)],
+);
+
+export const properties = pgTable(
+  "properties",
+  {
+    id: id(),
+    orgId: orgRef(),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    propertyType: text("property_type"), // residential | multifamily | commercial | industrial | land | other
+    addressLine1: text("address_line1"),
+    addressLine2: text("address_line2"),
+    city: text("city"),
+    region: text("region"),
+    postalCode: text("postal_code"),
+    country: text("country"),
+    notes: text("notes"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("properties_org_idx").on(t.orgId)],
+);
+
+/* ───────────────────────────── Projects & field capture ───────────────────────────── */
+
+export const projects = pgTable(
+  "projects",
+  {
+    id: id(),
+    orgId: orgRef(),
+    propertyId: uuid("property_id").references(() => properties.id, { onDelete: "set null" }),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    referenceNumber: text("reference_number").notNull(), // e.g. P-2026-0001, unique per org
+    name: text("name").notNull(),
+    mode: text("mode").notNull().default("quick_scope"), // ProjectMode
+    status: text("status").notNull().default("active"), // draft | active | completed | archived
+    description: text("description"),
+    organizeBy: text("organize_by").notNull().default("area"), // area | trade | sequence
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("projects_org_idx").on(t.orgId),
+    uniqueIndex("projects_org_ref_uq").on(t.orgId, t.referenceNumber),
+  ],
+);
+
+export const areas = pgTable(
+  "areas",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(), // "Master bathroom"
+    kind: text("kind").notNull().default("room"), // room | exterior | floor | section | system | other
+    floor: text("floor"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("areas_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const walkthroughs = pgTable(
+  "walkthroughs",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("walkthrough"), // quick | walkthrough | condition | progress | punch
+    conditionContext: text("condition_context"), // move_in | move_out | turnover | routine | pre_work | post_work
+    title: text("title").notNull(),
+    status: text("status").notNull().default("in_progress"), // in_progress | completed
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("walkthroughs_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const recordings = pgTable(
+  "recordings",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    clientId: text("client_id"), // idempotency key from offline queue
+    storageKey: text("storage_key").notNull(), // ORIGINAL audio, immutable
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    durationMs: integer("duration_ms"),
+    sha256: text("sha256").notNull(),
+    mode: text("mode").notNull().default("push_to_talk"), // push_to_talk | continuous | upload
+    status: text("status").notNull().default("uploaded"), // uploaded | transcribing | transcribed | failed
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("recordings_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("recordings_client_uq").on(t.orgId, t.clientId),
+  ],
+);
+
+export const transcripts = pgTable(
+  "transcripts",
+  {
+    id: id(),
+    orgId: orgRef(),
+    recordingId: uuid("recording_id").references(() => recordings.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(), // browser_speech | openai | manual | ...
+    language: text("language").default("en"),
+    originalText: text("original_text").notNull(), // immutable provider/user output
+    editedText: text("edited_text"), // user corrections; null = unedited
+    segments: jsonb("segments"), // TranscriptSegment[]
+    status: text("status").notNull().default("ready"), // pending | ready | failed
+    editedBy: uuid("edited_by").references(() => users.id, { onDelete: "set null" }),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("transcripts_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const observations = pgTable(
+  "observations",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    transcriptId: uuid("transcript_id").references(() => transcripts.id, { onDelete: "set null" }),
+    source: text("source").notNull(), // voice | text | photo | manual
+    text: text("text").notNull(), // verbatim segment / user text
+    sourceSpan: jsonb("source_span"), // {start,end} char offsets into transcript text
+    kind: text("kind").notNull().default("note"), // existing_condition | damage | deficiency | maintenance | progress | request | note
+    trade: text("trade"),
+    severity: text("severity"), // info | minor | moderate | major
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("observations_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const photos = pgTable(
+  "photos",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    observationId: uuid("observation_id").references(() => observations.id, { onDelete: "set null" }),
+    clientId: text("client_id"),
+    originalKey: text("original_key").notNull(), // exact uploaded bytes, immutable
+    displayKey: text("display_key").notNull(), // orientation-corrected, compressed JPEG/WebP
+    thumbKey: text("thumb_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    dhash: text("dhash"), // 64-bit perceptual hash hex for near-duplicate detection
+    duplicateOfId: uuid("duplicate_of_id"),
+    takenAt: timestamp("taken_at", { withTimezone: true }), // EXIF DateTimeOriginal when available
+    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull().defaultNow(),
+    caption: text("caption"), // user-authored
+    aiDescription: text("ai_description"), // AI suggestion — never shown as fact until confirmed
+    aiDescriptionStatus: text("ai_description_status").notNull().default("none"), // none | suggested | confirmed | rejected
+    phase: text("phase").notNull().default("general"), // before | during | after | general
+    pairedPhotoId: uuid("paired_photo_id"), // before↔after pairing
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("photos_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("photos_client_uq").on(t.orgId, t.clientId),
+  ],
+);
+
+export const annotations = pgTable(
+  "annotations",
+  {
+    id: id(),
+    orgId: orgRef(),
+    photoId: uuid("photo_id")
+      .notNull()
+      .references(() => photos.id, { onDelete: "cascade" }),
+    shapes: jsonb("shapes").notNull(), // AnnotationShape[] in normalized 0..1 coordinates
+    renderedKey: text("rendered_key"), // flattened annotated JPEG (derived)
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("annotations_photo_uq").on(t.photoId)],
+);
+
+/* ───────────────────────────── Scope, measurements, pricing ───────────────────────────── */
+
+export const changeOrders = pgTable(
+  "change_orders",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    title: text("title").notNull(),
+    reason: text("reason"), // customer_request | hidden_condition | design_change | code_requirement | other
+    reasonDetail: text("reason_detail"),
+    description: text("description"),
+    scheduleImpactDays: integer("schedule_impact_days"),
+    status: text("status").notNull().default("draft"), // draft | issued | acknowledged | declined | void
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number)],
+);
+
+export const scopeItems = pgTable(
+  "scope_items",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    observationId: uuid("observation_id").references(() => observations.id, { onDelete: "set null" }),
+    changeOrderId: uuid("change_order_id").references(() => changeOrders.id, { onDelete: "cascade" }),
+    locationLabel: text("location_label"),
+    trade: text("trade").notNull().default("general"),
+    category: text("category"), // repair | replace | install | remove | paint | clean | inspect | maintain | other
+    existingCondition: text("existing_condition"),
+    requestedWork: text("requested_work"), // user's words
+    proposedAction: text("proposed_action").notNull(),
+    quantity: qty("quantity"),
+    unit: text("unit"), // UnitCode or custom label
+    quantityStatus: text("quantity_status").notNull().default("missing"), // confirmed | approximate | needs_verification | missing
+    quantityNote: text("quantity_note"), // calculation assumptions, e.g. "12 ft spoken as 'approximately'"
+    materialSpec: text("material_spec"),
+    laborDescription: text("labor_description"),
+    exclusions: text("exclusions"),
+    assumptions: text("assumptions"),
+    dependencies: text("dependencies"),
+    notes: text("notes"),
+    priority: text("priority").notNull().default("normal"), // low | normal | high | urgent
+    status: text("status").notNull().default("draft"), // draft | proposed | approved | in_progress | completed | excluded
+    sequence: integer("sequence").notNull().default(0), // work sequence
+    sortOrder: integer("sort_order").notNull().default(0),
+    origin: text("origin").notNull().default("manual"), // manual | template | rules | ai
+    needsReview: boolean("needs_review").notNull().default(false),
+    reviewFlags: jsonb("review_flags"), // ReviewFlag[]
+    trace: jsonb("trace"), // TraceRef[] — what this item is based on
+    userConfirmedAt: timestamp("user_confirmed_at", { withTimezone: true }),
+    // Optional pricing (all decimal strings)
+    pricingEnabled: boolean("pricing_enabled").notNull().default(false),
+    materialUnitCost: money("material_unit_cost"),
+    laborHours: qty("labor_hours"),
+    laborRate: money("labor_rate"),
+    laborUnitCost: money("labor_unit_cost"), // alternative to hours×rate
+    equipmentCost: money("equipment_cost"),
+    wastePct: pct("waste_pct"),
+    markupPct: pct("markup_pct"),
+    taxable: boolean("taxable").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("scope_items_project_idx").on(t.orgId, t.projectId),
+    index("scope_items_co_idx").on(t.changeOrderId),
+  ],
+);
+
+export const scopeItemPhotos = pgTable(
+  "scope_item_photos",
+  {
+    scopeItemId: uuid("scope_item_id")
+      .notNull()
+      .references(() => scopeItems.id, { onDelete: "cascade" }),
+    photoId: uuid("photo_id")
+      .notNull()
+      .references(() => photos.id, { onDelete: "cascade" }),
+    orgId: orgRef(),
+  },
+  (t) => [primaryKey({ columns: [t.scopeItemId, t.photoId] })],
+);
+
+export const measurements = pgTable(
+  "measurements",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    scopeItemId: uuid("scope_item_id").references(() => scopeItems.id, { onDelete: "set null" }),
+    observationId: uuid("observation_id").references(() => observations.id, { onDelete: "set null" }),
+    label: text("label").notNull(),
+    value: qty("value").notNull(),
+    unit: text("unit").notNull(),
+    inputs: jsonb("inputs"), // MeasurementInputs — user-entered dimensions preserved verbatim
+    formula: text("formula"), // e.g. "rect_area(length,width)"
+    source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist
+    status: text("status").notNull().default("confirmed"), // confirmed | approximate | needs_verification
+    rawText: text("raw_text"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const estimates = pgTable(
+  "estimates",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taxRatePct: pct("tax_rate_pct").notNull().default("0"),
+    defaultMarkupPct: pct("default_markup_pct").notNull().default("0"),
+    defaultWastePct: pct("default_waste_pct").notNull().default("0"),
+    discountType: text("discount_type").notNull().default("none"), // none | percent | amount
+    discountValue: money("discount_value").notNull().default("0"),
+    taxBasis: text("tax_basis").notNull().default("taxable_items"), // taxable_items | materials_only
+    validDays: integer("valid_days").default(30),
+    notes: text("notes"),
+    updatedAt: updatedAt(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("estimates_project_uq").on(t.projectId)],
+);
+
+export const punchItems = pgTable(
+  "punch_items",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    scopeItemId: uuid("scope_item_id").references(() => scopeItems.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    trade: text("trade"),
+    priority: text("priority").notNull().default("normal"),
+    status: text("status").notNull().default("open"), // open | in_progress | done | verified
+    assignee: text("assignee"),
+    dueDate: date("due_date"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("punch_items_project_idx").on(t.orgId, t.projectId)],
+);
+
+export const punchItemPhotos = pgTable(
+  "punch_item_photos",
+  {
+    punchItemId: uuid("punch_item_id")
+      .notNull()
+      .references(() => punchItems.id, { onDelete: "cascade" }),
+    photoId: uuid("photo_id")
+      .notNull()
+      .references(() => photos.id, { onDelete: "cascade" }),
+    orgId: orgRef(),
+  },
+  (t) => [primaryKey({ columns: [t.punchItemId, t.photoId] })],
+);
+
+export const templates = pgTable(
+  "templates",
+  {
+    id: id(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }), // null = system template
+    trade: text("trade").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    items: jsonb("items").notNull(), // TemplateItem[]
+    systemKey: text("system_key"), // stable key for system templates
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("templates_org_idx").on(t.orgId)],
+);
+
+export const savedPhrases = pgTable(
+  "saved_phrases",
+  {
+    id: id(),
+    orgId: orgRef(),
+    kind: text("kind").notNull(), // proposed_action | exclusion | assumption | material | note
+    trade: text("trade"),
+    text: text("text").notNull(),
+    useCount: integer("use_count").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("saved_phrases_org_idx").on(t.orgId)],
+);
+
+/* ───────────────────────────── Documents ───────────────────────────── */
+
+export const documents = pgTable(
+  "documents",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    changeOrderId: uuid("change_order_id").references(() => changeOrders.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(), // DocumentKind
+    number: text("number").notNull(), // e.g. SOW-0007, unique per org
+    title: text("title").notNull(),
+    options: jsonb("options"), // DocumentOptions (organizeBy, includePricing, includePhotos...)
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("documents_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("documents_org_number_uq").on(t.orgId, t.number),
+  ],
+);
+
+export const documentRevisions = pgTable(
+  "document_revisions",
+  {
+    id: id(),
+    orgId: orgRef(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(), // 1, 2, 3...
+    revisionCode: text("revision_code").notNull(), // "SOW-0007 Rev 2"
+    snapshot: jsonb("snapshot").notNull(), // DocumentSnapshot — frozen content
+    pdfKey: text("pdf_key"),
+    pdfSha256: text("pdf_sha256"),
+    snapshotSha256: text("snapshot_sha256").notNull(),
+    status: text("status").notNull().default("draft"), // draft | approved | superseded
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    changeSummary: text("change_summary"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("document_revisions_doc_rev_uq").on(t.documentId, t.revision)],
+);
+
+export const shareLinks = pgTable(
+  "share_links",
+  {
+    id: id(),
+    orgId: orgRef(),
+    revisionId: uuid("revision_id")
+      .notNull()
+      .references(() => documentRevisions.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    allowAcknowledgment: boolean("allow_acknowledgment").notNull().default(true),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("share_links_token_uq").on(t.tokenHash)],
+);
+
+export const acknowledgments = pgTable(
+  "acknowledgments",
+  {
+    id: id(),
+    orgId: orgRef(),
+    revisionId: uuid("revision_id")
+      .notNull()
+      .references(() => documentRevisions.id, { onDelete: "cascade" }),
+    shareLinkId: uuid("share_link_id").references(() => shareLinks.id, { onDelete: "set null" }),
+    response: text("response").notNull(), // acknowledged | declined | questions
+    signerName: text("signer_name").notNull(),
+    signerEmail: text("signer_email"),
+    comment: text("comment"),
+    statementShown: text("statement_shown").notNull(), // exact text the customer agreed to
+    snapshotSha256: text("snapshot_sha256").notNull(), // binds ack to exact content
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("acknowledgments_revision_idx").on(t.revisionId)],
+);
+
+/* ───────────────────────────── Platform ───────────────────────────── */
+
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: id(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(), // e.g. "scope_item.update"
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    metadata: jsonb("metadata"),
+    ip: text("ip"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_events_org_idx").on(t.orgId, t.createdAt)],
+);
+
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    provider: text("provider").notNull(),
+    operation: text("operation").notNull(), // transcribe | extract | describe_photo
+    units: numeric("units", { precision: 14, scale: 4 }).notNull().default("0"), // seconds / tokens / images
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0), // estimated micro-USD
+    status: text("status").notNull().default("ok"), // ok | blocked | failed
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_usage_org_month_idx").on(t.orgId, t.createdAt)],
+);
+
+export const orgCounters = pgTable(
+  "org_counters",
+  {
+    orgId: orgRef(),
+    key: text("key").notNull(),
+    value: integer("value").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.key] })],
+);
+
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: id(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    payload: jsonb("payload").notNull(),
+    status: text("status").notNull().default("queued"), // queued | running | done | failed
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("jobs_ready_idx").on(t.status, t.runAt)],
+);
