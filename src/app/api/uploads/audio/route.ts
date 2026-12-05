@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
-import { apiRoute } from "@/server/auth/api";
+import { apiRoute, readFormDataLimited } from "@/server/auth/api";
 import type { OrgContext } from "@/server/context";
 import { env } from "@/server/env";
 import { invalid } from "@/server/errors";
@@ -30,15 +30,8 @@ export const POST = apiRoute(async (req, ctx) => {
 });
 
 async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
-  const len = Number(req.headers.get("content-length") ?? 0);
-  // Allow a little multipart/field overhead above the file limit.
-  if (len && len > env().MAX_UPLOAD_MB * 1024 * 1024 + 256 * 1024) throw invalid(`Recording is larger than ${env().MAX_UPLOAD_MB} MB.`);
-  let fd: FormData;
-  try {
-    fd = await req.formData();
-  } catch {
-    throw invalid("Expected a multipart form upload.");
-  }
+  // Allow a little multipart/field overhead above the file limit; enforced while streaming.
+  const fd = await readFormDataLimited(req, env().MAX_UPLOAD_MB * 1024 * 1024 + 256 * 1024, `Recording is larger than ${env().MAX_UPLOAD_MB} MB.`);
   const file = fd.get("file");
   if (!file || typeof file === "string") throw invalid("No audio file was attached.");
   if (file.size > env().MAX_UPLOAD_MB * 1024 * 1024) throw invalid(`Recording is larger than ${env().MAX_UPLOAD_MB} MB.`);

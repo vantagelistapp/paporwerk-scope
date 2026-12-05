@@ -31,8 +31,12 @@ npm test
 | Resume after usage-limit reset | ⚠️ cannot be tested ahead of time; hourly retry is the fallback |
 
 ## Next executable action
-DONE: consolidated migration, production build, e2e acceptance flow (see STATUS), groupScopeItems swap, font tracing, media Range support.
-1. Deployment prep: Dockerfile, railway.json, start script running migrations + seed, health endpoint, worker process. Deploy itself blocked on John (GitHub + Railway + secrets).
-2. docs/CONTRACTS.md with lane schema changes (transcripts processing cols, scope_items.is_credit, templates system_key unique).
-3. Polish: property name duplicates address in documents when name==address; desktop layout spot-check; security review pass.
-4. Convert tests/e2e/flow*.mjs into one Playwright test (`CHROME_PATH=/usr/bin/google-chrome`).
+DONE so far: build, e2e acceptance (re-verified after security fixes), Docker image boots + migrates + health OK, security audit (7 fixes), CONTRACTS.md.
+
+Backlog (work top to bottom; checkpoint after each):
+1. Documents: don't repeat property name when it equals the address line (snapshot "Property / Project" block).
+2. Add a Content-Security-Policy header (allow self, blob:, data: images, media from self) — verify capture, photos, PDF download still work.
+3. Postgres-backed rate limiter (replace in-memory `rateLimit` for login/register/share) so limits survive restarts/replicas.
+4. Lower max photos per upload request to 10 (`/api/uploads/photo`).
+5. Consolidate tests/e2e/flow*.mjs into one script `npm run e2e` (CHROME_PATH, BASE env) and document it.
+6. When the backlog is empty and only John-dependent items remain (GitHub, Railway, real-device mic test, legal review), delete the hourly scheduled task trig_01U3HRiwGJaoUZechLkjFXkJ, release the lock, and post a final summary in the thread.

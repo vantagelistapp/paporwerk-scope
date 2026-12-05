@@ -17,9 +17,11 @@ export async function loginAction(_: unknown, fd: FormData): Promise<ActionResul
   const ip = (await clientIp()) ?? "unknown";
   const email = String(fd.get("email") ?? "");
   const r = await toResult(async () => {
-    if (!rateLimit(`login:${ip}`, 20, 15 * 60e3) || !rateLimit(`login:${email.toLowerCase()}`, 8, 15 * 60e3))
+    if (!rateLimit(`login:${ip}`, 20, 15 * 60e3) || !rateLimit(`login:${email.trim().toLowerCase()}`, 8, 15 * 60e3))
       throw new AppError("limit", "Too many attempts. Please wait a few minutes.");
     const { userId, orgId } = await authenticate(email, String(fd.get("password") ?? ""));
+    // Never carry a pre-existing session across a login (fixation / account switching on shared devices).
+    await destroySession();
     await createSession(userId, orgId);
     await audit({ orgId, userId, ip }, "auth.login");
   });
@@ -39,6 +41,7 @@ export async function registerAction(_: unknown, fd: FormData): Promise<ActionRe
       password: String(fd.get("password") ?? ""),
       companyName: String(fd.get("companyName") ?? ""),
     });
+    await destroySession();
     await createSession(userId, orgId);
   });
   if (!r.ok) return r;

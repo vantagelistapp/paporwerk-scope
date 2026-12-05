@@ -130,13 +130,14 @@ export async function updateChangeOrder(ctx: OrgContext, coId: string, input: Pa
 }
 
 /**
- * Moves a change order through its workflow. Lane I calls this with "acknowledged" /
- * "declined" when a customer responds on a share link; those two customer-driven
- * statuses do not require a member role. "issued" / "void" / "draft" do.
+ * Moves a change order through its workflow. Every transition is a mutation and requires
+ * member+ (viewers are read-only — this function is reachable from a server action, so a
+ * viewer must not be able to record a customer acknowledgment). The share-link flow
+ * (Lane I) calls this with a member-level system context attributed to the link creator.
  */
 export async function markChangeOrderStatus(ctx: OrgContext, changeOrderId: string, status: "issued" | "acknowledged" | "declined" | "void" | "draft"): Promise<ChangeOrderRow> {
+  assertRole(ctx, "member");
   const next = z.enum(CHANGE_ORDER_STATUSES).parse(status);
-  if (next !== "acknowledged" && next !== "declined") assertRole(ctx, "member");
   const co = await ownedCo(ctx, changeOrderId);
   const cur = co.status as ChangeOrderStatus;
   if (cur === next) return co;

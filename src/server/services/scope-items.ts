@@ -6,7 +6,7 @@ import { areas, changeOrders, measurements, observations, photos, projects, scop
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
-import { invalid, notFound } from "@/server/errors";
+import { invalid, limitReached, notFound } from "@/server/errors";
 import { audit } from "@/server/audit";
 import { touchProject } from "@/server/services/projects";
 import { photoUrls } from "@/server/services/photos";
@@ -15,6 +15,8 @@ import type { ReviewFlag, ReviewFlagCode, TraceRef } from "@/lib/contracts/trace
 import type { TranscriptSegment } from "@/lib/contracts/ai";
 import { asFlags, flagsAfterConfirm, resolveFlagsForPatch } from "@/lib/scope/review";
 import { isDecimalString } from "@/lib/calc/decimal";
+import { planFor } from "@/lib/plans";
+import { assertItemEditable } from "@/server/services/estimates";
 
 export type ScopeItem = typeof scopeItems.$inferSelect;
 
@@ -255,6 +257,9 @@ export async function createManualScopeItem(ctx: OrgContext, projectId: string, 
   if (d.changeOrderId) {
     const co = await owned(ctx, changeOrders, d.changeOrderId, "Change order");
     if (co.projectId !== projectId) throw notFound("Change order");
+    // Same gates as the change-order service: plan feature + lines frozen once issued/acknowledged.
+    if (!planFor(ctx.plan).features.changeOrders) throw limitReached(`Change orders are not included in the ${planFor(ctx.plan).name} plan.`);
+    await assertItemEditable(ctx, { changeOrderId: co.id });
   }
   const order = await nextSortOrder(ctx, projectId);
   const { note, changeOrderId, ...fields } = d;
@@ -289,6 +294,7 @@ export async function createManualScopeItem(ctx: OrgContext, projectId: string, 
 export async function updateScopeItem(ctx: OrgContext, id: string, input: ScopeItemPatch): Promise<ScopeItem> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, scopeItems, id, "Scope item");
+  await assertItemEditable(ctx, cur);
   const d = ScopeItemFields.parse(input);
   const patch = Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)) as Partial<z.output<typeof ScopeItemFields>>;
   if (patch.areaId !== undefined) {
@@ -356,6 +362,7 @@ export async function bulkUpdateScopeItems(ctx: OrgContext, projectId: string, i
   const unique = [...new Set(z.array(z.string().uuid()).min(1, "Select at least one item").max(500).parse(ids))];
   const found = await db.select().from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), inArray(scopeItems.id, unique)));
   if (found.length !== unique.length) throw notFound("Scope item");
+  for (const coId of new Set(found.map((f) => f.changeOrderId).filter((x): x is string => !!x))) await assertItemEditable(ctx, { changeOrderId: coId });
   const area = d.areaId !== undefined ? await areaInProject(ctx, d.areaId, projectId) : undefined;
   await db.transaction(async (tx) => {
     for (const it of found) {
@@ -381,6 +388,7 @@ export async function bulkUpdateScopeItems(ctx: OrgContext, projectId: string, i
 export async function deleteScopeItem(ctx: OrgContext, id: string): Promise<{ projectId: string }> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, scopeItems, id, "Scope item");
+  await assertItemEditable(ctx, cur);
   await db.delete(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.id, id)));
   await audit(ctx, "scope_item.delete", { type: "scope_item", id }, { projectId: cur.projectId, proposedAction: cur.proposedAction });
   await touchProject(ctx, cur.projectId);
@@ -390,6 +398,7 @@ export async function deleteScopeItem(ctx: OrgContext, id: string): Promise<{ pr
 export async function duplicateScopeItem(ctx: OrgContext, id: string): Promise<ScopeItem> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, scopeItems, id, "Scope item");
+  await assertItemEditable(ctx, cur);
   const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = cur;
   void _id;
   void _c;

@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSession } from "./session";
 import type { OrgContext } from "@/server/context";
-import { AppError } from "@/server/errors";
+import { AppError, invalid } from "@/server/errors";
 import { env } from "@/server/env";
 
 /** Same-origin check for cookie-authenticated mutating API routes (CSRF defence). */
@@ -37,6 +37,42 @@ export function apiRoute<P = unknown>(handler: (req: NextRequest, ctx: OrgContex
       return NextResponse.json({ error: "Server error" }, { status: 500 });
     }
   };
+}
+
+/**
+ * Reads a request body while enforcing a hard byte cap DURING the read. `req.formData()` /
+ * `req.json()` buffer the whole body, and a Content-Length pre-check is useless against
+ * chunked requests (no Content-Length), so a client could otherwise stream gigabytes into
+ * memory. Throws `invalid(tooLargeMessage)` as soon as the cap is exceeded.
+ */
+export async function readBodyLimited(req: Request, maxBytes: number, tooLargeMessage = "Upload is too large"): Promise<Buffer> {
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (declared && declared > maxBytes) throw invalid(tooLargeMessage);
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw invalid(tooLargeMessage);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** multipart/urlencoded body parsed with the same streaming byte cap as `readBodyLimited`. */
+export async function readFormDataLimited(req: Request, maxBytes: number, tooLargeMessage = "Upload is too large"): Promise<FormData> {
+  const buf = await readBodyLimited(req, maxBytes, tooLargeMessage);
+  try {
+    return await new Response(new Uint8Array(buf), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
+  } catch {
+    throw invalid("Expected multipart/form-data");
+  }
 }
 
 /** Detect file type from magic bytes. Returns a canonical mime or null. */

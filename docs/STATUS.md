@@ -1,6 +1,6 @@
 # Status — PAPORWERK Scope
 
-_Last updated: 2026-12-05 10:25 UTC_
+_Last updated: 2026-12-05 10:23 UTC_
 
 ## Done (verified by type check + 277 automated tests)
 - Foundation: schema (25 tables), contracts, auth (register/login/sessions), roles, tenant isolation helpers, private signed media, AI metering with hard limits, Postgres job queue, decimal pricing engine.
@@ -25,3 +25,11 @@ Register → create walkthrough project with new property → typed walkthrough 
 - GitHub: account not connected → no remote repo. Code is backed up as a git bundle in project files.
 - Railway: deployment needs access + database + object storage + `APP_SECRET`.
 - Legal review of privacy/terms drafts; support email (`NEXT_PUBLIC_SUPPORT_EMAIL`).
+
+## Deployment readiness
+- `Dockerfile` + `railway.json` (health check `/api/health`). Image verified locally: migrations + template seed run on boot, app serves.
+- Required env: see `.env.example`. Production needs `STORAGE_DRIVER=s3` (or a Railway volume) — local disk is wiped on redeploy.
+- Optional worker service: `npm run worker`.
+
+## Security review (2026-12-05)
+7 issues fixed with regression tests (viewer role on CO status, frozen CO lines via scope service, spoofable X-Forwarded-For, unbounded chunked uploads, session reuse on login, share URL host, CSV newline injection). Remaining known limits: in-memory rate limiter, no CSP yet, 1-hour signed-URL lifetime after revocation.

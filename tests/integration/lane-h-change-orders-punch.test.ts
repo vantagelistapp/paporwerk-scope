@@ -91,14 +91,16 @@ describe("change orders", () => {
     await expect(markChangeOrderStatus(a, co.id, "issued")).rejects.toThrow(/cannot be marked/);
   });
 
-  it("viewer may record customer acknowledgment but not issue", async () => {
+  it("viewer can neither issue nor record a customer response (read-only)", async () => {
     const a = await makeTenant();
     const p = await createProject(a, { name: "Job" });
     const co = await createChangeOrder(a, p.id, { title: "W" });
     await addChangeOrderLine(a, co.id, { proposedAction: "x" });
     const viewer: OrgContext = { ...a, role: "viewer" };
     await expect(markChangeOrderStatus(viewer, co.id, "issued")).rejects.toThrow(/permission/i);
-    expect((await markChangeOrderStatus(viewer, co.id, "declined")).status).toBe("declined");
+    // Customer responses come only through the share-link flow (member-level system context).
+    await expect(markChangeOrderStatus(viewer, co.id, "declined")).rejects.toThrow(/permission/i);
+    await expect(markChangeOrderStatus(viewer, co.id, "acknowledged")).rejects.toThrow(/permission/i);
   });
 
   it("tenant isolation for change orders", async () => {

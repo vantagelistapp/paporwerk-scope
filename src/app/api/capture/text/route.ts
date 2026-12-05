@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
-import { apiRoute } from "@/server/auth/api";
+import { apiRoute, readBodyLimited, readFormDataLimited } from "@/server/auth/api";
+
+/** Typed notes are capped well below this; it only bounds what we buffer. */
+const MAX_BODY = 1024 * 1024;
 import type { OrgContext } from "@/server/context";
 import { invalid } from "@/server/errors";
 import { captureTypedNote } from "@/server/services/transcripts";
@@ -28,11 +31,17 @@ export const POST = apiRoute(async (req, ctx) => {
 async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
   let body: Record<string, unknown>;
   const type = req.headers.get("content-type") ?? "";
-  try {
-    if (type.includes("application/json")) body = (await req.json()) as Record<string, unknown>;
-    else body = Object.fromEntries([...(await req.formData()).entries()].filter(([, v]) => typeof v === "string"));
-  } catch {
-    throw invalid("Invalid request body.");
+  if (type.includes("application/json")) {
+    const raw = await readBodyLimited(req, MAX_BODY, "Note is too long.");
+    try {
+      body = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+    } catch {
+      throw invalid("Invalid request body.");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid("Invalid request body.");
+  } else {
+    const fd = await readFormDataLimited(req, MAX_BODY, "Note is too long.");
+    body = Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string"));
   }
   const pick = (k: string) => (typeof body[k] === "string" ? (body[k] as string) : null);
   const out = await captureTypedNote(ctx, {

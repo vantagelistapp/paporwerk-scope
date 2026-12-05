@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireCtx, requireSession, createSession, destroySession, SESSION_COOKIE } from "@/server/auth/session";
 import { sha256 } from "@/server/auth/crypto";
+import { rateLimit } from "@/server/auth/rate-limit";
 import { toResult, type ActionResult } from "@/server/action";
 import { changeMyPassword, updateMyName } from "@/server/services/organization";
 import { isMember } from "@/server/services/accounts";
@@ -19,6 +20,8 @@ export async function updateNameAction(_prev: unknown, fd: FormData): Promise<Ac
 export async function changePasswordAction(_prev: unknown, fd: FormData): Promise<ActionResult<void>> {
   const ctx = await requireCtx();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  // Bound online guessing of the current password from a hijacked session.
+  if (!rateLimit(`pw-change:${ctx.userId}`, 5, 15 * 60e3)) return { ok: false, error: "Too many attempts. Please wait a few minutes." };
   return toResult(() =>
     changeMyPassword(ctx, { current: String(fd.get("current") ?? ""), next: String(fd.get("next") ?? ""), confirm: String(fd.get("confirm") ?? "") }, token ? sha256(token) : null),
   );

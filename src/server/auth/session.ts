@@ -6,6 +6,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/server/db";
 import { memberships, organizations, sessions, users } from "@/server/db/schema";
 import { randomToken, sha256 } from "./crypto";
+import { ipFromHeaders } from "./ip";
 import type { OrgContext } from "@/server/context";
 import type { Role } from "@/lib/contracts/domain";
 import type { PlanId } from "@/lib/plans";
@@ -14,8 +15,7 @@ export const SESSION_COOKIE = "scope_session";
 const SESSION_DAYS = 30;
 
 export async function clientIp(): Promise<string | null> {
-  const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip") ?? null;
+  return ipFromHeaders(await headers());
 }
 
 export async function createSession(userId: string, orgId: string) {

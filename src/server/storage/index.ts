@@ -63,7 +63,15 @@ class S3Driver implements StorageDriver {
 
 let driver: StorageDriver | null = null;
 export function storage(): StorageDriver {
-  if (!driver) driver = env().STORAGE_DRIVER === "s3" ? new S3Driver() : new LocalDriver(path.resolve(env().STORAGE_LOCAL_DIR));
+  if (!driver) {
+    const e = env();
+    if (e.STORAGE_DRIVER === "local" && e.NODE_ENV === "production")
+      console.warn(
+        `[storage] STORAGE_DRIVER=local in production (${path.resolve(e.STORAGE_LOCAL_DIR)}). On Railway/containers this directory is wiped on every deploy unless it is on a mounted volume — use STORAGE_DRIVER=s3 or mount a volume there.`,
+      );
+    if (e.STORAGE_DRIVER === "s3" && !e.S3_BUCKET) throw new Error("STORAGE_DRIVER=s3 requires S3_BUCKET");
+    driver = e.STORAGE_DRIVER === "s3" ? new S3Driver() : new LocalDriver(path.resolve(e.STORAGE_LOCAL_DIR));
+  }
   return driver;
 }
 

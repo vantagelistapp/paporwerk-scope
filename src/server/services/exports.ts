@@ -17,12 +17,12 @@ import { QUANTITY_STATUS_LABELS, type DocumentSnapshot } from "@/lib/contracts/d
 
 /**
  * RFC 4180 escaping plus spreadsheet formula-injection defence: cells starting with
- * = + - @ (or tab/CR) are prefixed with a single quote, except plain numbers.
+ * = + - @ (or tab/CR/LF) are prefixed with a single quote, except plain numbers.
  */
 export function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
   let s = v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
-  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+  if (/^[=+\-@\t\r\n]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) || s !== s.trim() ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function toCsv(headers: string[], rows: unknown[][]): string {

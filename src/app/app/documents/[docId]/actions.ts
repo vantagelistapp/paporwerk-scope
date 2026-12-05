@@ -13,6 +13,9 @@ function reval(docId: string) {
 }
 
 async function origin(): Promise<string> {
+  // In production the canonical APP_URL is authoritative: a share URL must never be built from
+  // a client-influenced Host / X-Forwarded-Host header (link would point at another host).
+  if (process.env.NODE_ENV === "production") return env().APP_URL.replace(/\/$/, "");
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host");
   if (!host) return env().APP_URL.replace(/\/$/, "");
