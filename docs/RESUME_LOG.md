@@ -1,0 +1,2 @@
+# Resume log (append-only)
+- 2026-12-05T09:56Z — Continuation mechanism set up: hourly scheduled task trig_01U3HRiwGJaoUZechLkjFXkJ, lock script tested, bundle backup. Test wake scheduled for 09:59Z.
