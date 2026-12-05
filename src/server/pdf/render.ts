@@ -534,7 +534,7 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
   const partyCol = (label: string, lines: string[]) => ({ label, lines: lines.filter(Boolean) });
   const parties = [
     partyCol("Prepared for", s.customer ? [s.customer.name, s.customer.company ?? "", ...s.customer.addressLines, s.customer.email ?? "", s.customer.phone ?? ""] : ["—"]),
-    partyCol("Property / project", [...(s.property ? [s.property.name, ...s.property.addressLines] : []), `${s.project.name} (${s.project.referenceNumber})`]),
+    partyCol("Property / project", [...(s.property ? [...(s.property.addressLines.some((l) => l.trim().toLowerCase() === s.property!.name.trim().toLowerCase()) ? [] : [s.property.name]), ...s.property.addressLines] : []), `${s.project.name} (${s.project.referenceNumber})`]),
     partyCol("Prepared by", [s.org.name, s.preparedBy ?? ""]),
   ];
   {

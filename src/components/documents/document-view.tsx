@@ -85,7 +85,7 @@ export function DocumentView({
           </dl>
           <div className="mt-5 grid gap-4 rounded-xl bg-surface-2 p-4 sm:grid-cols-3 print:bg-transparent print:p-0">
             <Party label="Prepared for" lines={s.customer ? [s.customer.name, s.customer.company, ...s.customer.addressLines, s.customer.email, s.customer.phone] : ["—"]} />
-            <Party label="Property / project" lines={[...(s.property ? [s.property.name, ...s.property.addressLines] : []), `${s.project.name} (${s.project.referenceNumber})`]} />
+            <Party label="Property / project" lines={[...(s.property ? [...(s.property.addressLines.some((l) => l.trim().toLowerCase() === s.property!.name.trim().toLowerCase()) ? [] : [s.property.name]), ...s.property.addressLines] : []), `${s.project.name} (${s.project.referenceNumber})`]} />
             <Party label="Prepared by" lines={[s.org.name, s.preparedBy]} />
           </div>
           {status === "draft" ? <Notice>DRAFT — not approved for delivery. Content may change before approval.</Notice> : null}

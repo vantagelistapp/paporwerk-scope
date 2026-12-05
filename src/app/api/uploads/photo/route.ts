@@ -7,7 +7,7 @@ import { photoUrls, uploadPhoto } from "@/server/services/photos";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_FILES = 20;
+const MAX_FILES = 10; // client sends one photo per request; cap batch uploads from other clients
 
 type FileResult =
   | { index: number; clientId: string | null; ok: true; created: boolean; photo: { id: string; thumbUrl: string; width: number | null; height: number | null }; duplicate: "exact" | "near" | null; duplicateOfId: string | null }
@@ -15,7 +15,7 @@ type FileResult =
 
 /**
  * POST multipart/form-data:
- *   file (1..20), projectId, areaId?, walkthroughId?, observationId?, phase?, clientId?
+ *   file (1..10), projectId, areaId?, walkthroughId?, observationId?, phase?, clientId?
  * With several files, file i uses clientId `${clientId}-${i}` (idempotent per file).
  * Responds 200 with per-file results; 4xx only when the whole request is invalid.
  */

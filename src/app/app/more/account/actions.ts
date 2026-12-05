@@ -21,7 +21,7 @@ export async function changePasswordAction(_prev: unknown, fd: FormData): Promis
   const ctx = await requireCtx();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   // Bound online guessing of the current password from a hijacked session.
-  if (!rateLimit(`pw-change:${ctx.userId}`, 5, 15 * 60e3)) return { ok: false, error: "Too many attempts. Please wait a few minutes." };
+  if (!(await rateLimit(`pw-change:${ctx.userId}`, 5, 15 * 60e3))) return { ok: false, error: "Too many attempts. Please wait a few minutes." };
   return toResult(() =>
     changeMyPassword(ctx, { current: String(fd.get("current") ?? ""), next: String(fd.get("next") ?? ""), confirm: String(fd.get("confirm") ?? "") }, token ? sha256(token) : null),
   );

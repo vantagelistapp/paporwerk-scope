@@ -1,7 +1,7 @@
 import { chromium, devices } from "@playwright/test";
 const BASE = process.env.BASE ?? "http://localhost:3100";
 const [,, projectUrl] = process.argv;
-const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome" });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome" });
 const ctx = await browser.newContext({ ...devices["iPhone 13"], baseURL: BASE, storageState: "/tmp/state.json" });
 const page = await ctx.newPage();
 const errors = [];

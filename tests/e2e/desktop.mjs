@@ -1,6 +1,6 @@
 import { chromium } from "@playwright/test";
 const pid = process.argv[2];
-const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome" });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome" });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: "http://localhost:3100", storageState: "/tmp/state.json", colorScheme: "dark" });
 const page = await ctx.newPage();
 const errors = [];

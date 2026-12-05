@@ -31,12 +31,11 @@ npm test
 | Resume after usage-limit reset | ⚠️ cannot be tested ahead of time; hourly retry is the fallback |
 
 ## Next executable action
-DONE so far: build, e2e acceptance (re-verified after security fixes), Docker image boots + migrates + health OK, security audit (7 fixes), CONTRACTS.md.
+Engineering backlog is EMPTY (all items done and verified 2026-12-05 ~10:40 UTC; `npm run e2e` passes against a production build).
+The hourly scheduled task was deleted because nothing remains that can run without John.
 
-Backlog (work top to bottom; checkpoint after each):
-1. Documents: don't repeat property name when it equals the address line (snapshot "Property / Project" block).
-2. Add a Content-Security-Policy header (allow self, blob:, data: images, media from self) — verify capture, photos, PDF download still work.
-3. Postgres-backed rate limiter (replace in-memory `rateLimit` for login/register/share) so limits survive restarts/replicas.
-4. Lower max photos per upload request to 10 (`/api/uploads/photo`).
-5. Consolidate tests/e2e/flow*.mjs into one script `npm run e2e` (CHROME_PATH, BASE env) and document it.
-6. When the backlog is empty and only John-dependent items remain (GitHub, Railway, real-device mic test, legal review), delete the hourly scheduled task trig_01U3HRiwGJaoUZechLkjFXkJ, release the lock, and post a final summary in the thread.
+Waiting on John:
+1. GitHub connected → create private repo, push `main` (attribution rules in thread), open PR flow from then on.
+2. Railway access + cost approval → Postgres, S3-compatible storage (or volume), env from `.env.example`, deploy Dockerfile, run `npm run e2e` with BASE pointing at the deployment.
+3. Real-device check on his phone: microphone recording + live speech recognition (iOS Safari / Android Chrome).
+4. Legal review of /privacy and /terms; support email; decide whether to enable any paid AI provider and its monthly cap.

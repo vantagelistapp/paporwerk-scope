@@ -14,7 +14,7 @@ export async function submitAcknowledgmentAction(
   return toResult(async () => {
     const h = await headers();
     const ip = ipFromHeaders(h);
-    if (!rateLimit(`share-ack:${ip ?? "unknown"}`, 10, 10 * 60_000)) throw new AppError("limit", "Too many attempts. Please wait a few minutes and try again.");
+    if (!(await rateLimit(`share-ack:${ip ?? "unknown"}`, 10, 10 * 60_000))) throw new AppError("limit", "Too many attempts. Please wait a few minutes and try again.");
     const a = await submitAcknowledgment(token, input, { ip, userAgent: h.get("user-agent") });
     return { statementShown: a.statementShown, createdAt: a.createdAt.toISOString(), response: a.response };
   });

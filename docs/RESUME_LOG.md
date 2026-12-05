@@ -4,3 +4,4 @@
 - 2026-12-05T10:25Z — Production build passes; e2e acceptance flow verified in headless Chrome (mobile).
 - 2026-12-05T10:14:30Z — Docker image builds; container migrates, seeds, serves, /api/health ok.
 - 2026-12-05T10:23:04Z — Security audit fixes merged (286 tests); e2e re-verified; docs updated; backlog written.
+- 2026-12-05T10:27:07Z — Backlog complete (CSP, PG rate limiter, doc property line, upload cap, npm run e2e). Hourly task deleted; waiting on John for GitHub/Railway.

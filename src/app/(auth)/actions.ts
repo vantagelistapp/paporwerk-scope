@@ -17,7 +17,7 @@ export async function loginAction(_: unknown, fd: FormData): Promise<ActionResul
   const ip = (await clientIp()) ?? "unknown";
   const email = String(fd.get("email") ?? "");
   const r = await toResult(async () => {
-    if (!rateLimit(`login:${ip}`, 20, 15 * 60e3) || !rateLimit(`login:${email.trim().toLowerCase()}`, 8, 15 * 60e3))
+    if (!(await rateLimit(`login:${ip}`, 20, 15 * 60e3)) || !(await rateLimit(`login:${email.trim().toLowerCase()}`, 8, 15 * 60e3)))
       throw new AppError("limit", "Too many attempts. Please wait a few minutes.");
     const { userId, orgId } = await authenticate(email, String(fd.get("password") ?? ""));
     // Never carry a pre-existing session across a login (fixation / account switching on shared devices).
@@ -33,7 +33,7 @@ export async function registerAction(_: unknown, fd: FormData): Promise<ActionRe
   const ip = (await clientIp()) ?? "unknown";
   const r = await toResult(async () => {
     if (!env().REGISTRATION_OPEN) throw new AppError("forbidden", "Registration is currently closed.");
-    if (!rateLimit(`register:${ip}`, 5, 60 * 60e3)) throw new AppError("limit", "Too many sign-ups from this network. Try again later.");
+    if (!(await rateLimit(`register:${ip}`, 5, 60 * 60e3))) throw new AppError("limit", "Too many sign-ups from this network. Try again later.");
     if (fd.get("accept") !== "on") throw new AppError("invalid", "Please accept the Terms and Privacy Policy.");
     const { userId, orgId } = await registerAccount({
       name: String(fd.get("name") ?? ""),

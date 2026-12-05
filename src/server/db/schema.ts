@@ -743,3 +743,10 @@ export const jobs = pgTable(
   },
   (t) => [index("jobs_ready_idx").on(t.status, t.runAt)],
 );
+
+/** Fixed-window rate-limit counters (shared across instances, survive restarts). */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});

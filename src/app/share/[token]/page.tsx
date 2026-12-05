@@ -31,7 +31,7 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
   const { token } = await params;
   const h = await headers();
   const ip = ipFromHeaders(h);
-  if (!rateLimit(`share-view:${ip ?? "unknown"}`, 60, 60_000))
+  if (!(await rateLimit(`share-view:${ip ?? "unknown"}`, 60, 60_000)))
     return <Message icon={<Info />} title="Too many requests" body="Please wait a minute and reload the page." />;
 
   const r = await recordShareView(token, { ip, userAgent: h.get("user-agent") });

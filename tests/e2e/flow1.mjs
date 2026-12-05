@@ -1,7 +1,7 @@
 import { chromium, devices } from "@playwright/test";
 const BASE = process.env.BASE ?? "http://localhost:3100";
 const shots = "/tmp/shots";
-const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
 const ctx = await browser.newContext({ ...devices["iPhone 13"], baseURL: BASE });
 const page = await ctx.newPage();
 const errors = [];
