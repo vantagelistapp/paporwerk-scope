@@ -11,9 +11,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Authenticated, DB-driven app: classic dynamic rendering (no Cache Components).
   cacheComponents: false,
-  output: "standalone",
-  // PDF renderer embeds Geist TTFs from node_modules at runtime.
-  outputFileTracingIncludes: { "/**": ["./node_modules/geist/dist/fonts/**/*.ttf"] },
   serverExternalPackages: ["sharp", "pdfkit", "pg"],
   experimental: { serverActions: { bodySizeLimit: "30mb" } },
   turbopack: {
