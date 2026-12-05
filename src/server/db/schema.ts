@@ -277,9 +277,22 @@ export const transcripts = pgTable(
     status: text("status").notNull().default("ready"), // pending | ready | failed
     editedBy: uuid("edited_by").references(() => users.id, { onDelete: "set null" }),
     editedAt: timestamp("edited_at", { withTimezone: true }),
+    // Lane D/E (additive): capture context + processing state, so typed notes and re-processing
+    // after edits keep the walkthrough/area the user was in, and failures are retryable.
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
+    clientId: text("client_id"), // idempotency key for typed notes from the offline queue
+    processingStatus: text("processing_status").notNull().default("pending"), // pending | done | failed
+    processingError: text("processing_error"),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    processingMeta: jsonb("processing_meta"), // { engine, clarifications: {scopeItemId|null, question}[] }
     createdAt: createdAt(),
   },
-  (t) => [index("transcripts_project_idx").on(t.orgId, t.projectId)],
+  (t) => [
+    index("transcripts_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("transcripts_client_uq").on(t.orgId, t.clientId),
+    index("transcripts_recording_idx").on(t.recordingId),
+  ],
 );
 
 export const observations = pgTable(
@@ -430,6 +443,9 @@ export const scopeItems = pgTable(
     wastePct: pct("waste_pct"),
     markupPct: pct("markup_pct"),
     taxable: boolean("taxable").notNull().default(true),
+    // Change-order credit line (work removed from contract scope). Priced positively by the
+    // engine and subtracted from totals (src/lib/calc/signed.ts). Always false for base scope.
+    isCredit: boolean("is_credit").notNull().default(false),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -555,7 +571,8 @@ export const templates = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("templates_org_idx").on(t.orgId)],
+  // Lane G (additive): one row per system template key (org templates have system_key = null)
+  (t) => [index("templates_org_idx").on(t.orgId), uniqueIndex("templates_system_key_uq").on(t.systemKey)],
 );
 
 export const savedPhrases = pgTable(

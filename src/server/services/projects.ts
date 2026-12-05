@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
-import { areas, customers, projects, properties, walkthroughs } from "@/server/db/schema";
+import { areas, auditEvents, customers, documents, projects, properties, users, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
@@ -88,6 +88,9 @@ export const ProjectInput = z.object({
   description: opt(4000),
 });
 
+/** Update schema: no defaults, so omitted fields are left untouched (zod 4 applies defaults inside partial). */
+const ProjectUpdateInput = ProjectInput.extend({ mode: z.enum(PROJECT_MODES) }).partial();
+
 export async function activeProjectCount(ctx: OrgContext) {
   const [r] = await db.select({ n: count() }).from(projects).where(inOrg(ctx, projects, eq(projects.status, "active")));
   return r.n;
@@ -113,7 +116,14 @@ export async function createProject(ctx: OrgContext, input: z.input<typeof Proje
   });
 }
 
-export async function listProjects(ctx: OrgContext, opts: { q?: string; status?: string; propertyId?: string } = {}) {
+/** Whether the org may create (or re-activate) another active project under its plan. */
+export async function projectLimitStatus(ctx: OrgContext) {
+  const plan = planFor(ctx.plan);
+  const active = await activeProjectCount(ctx);
+  return { active, limit: plan.activeProjects, planName: plan.name, allowed: plan.activeProjects === null || active < plan.activeProjects };
+}
+
+export async function listProjects(ctx: OrgContext, opts: { q?: string; status?: string; propertyId?: string; limit?: number } = {}) {
   return db
     .select({
       project: projects,
@@ -136,7 +146,7 @@ export async function listProjects(ctx: OrgContext, opts: { q?: string; status?:
       ),
     )
     .orderBy(desc(projects.updatedAt))
-    .limit(200);
+    .limit(Math.min(Math.max(opts.limit ?? 200, 1), 200));
 }
 
 export async function getProject(ctx: OrgContext, id: string) {
@@ -153,7 +163,7 @@ export async function getProject(ctx: OrgContext, id: string) {
 export async function updateProject(ctx: OrgContext, id: string, input: Partial<z.input<typeof ProjectInput>> & { status?: string; organizeBy?: string }) {
   assertRole(ctx, "member");
   const cur = await owned(ctx, projects, id, "Project");
-  const d = ProjectInput.partial().parse(input);
+  const d = ProjectUpdateInput.parse(input);
   const status = input.status && ["draft", "active", "completed", "archived"].includes(input.status) ? input.status : undefined;
   const organizeBy = input.organizeBy && ["area", "trade", "sequence"].includes(input.organizeBy) ? input.organizeBy : undefined;
   if (status === "active" && cur.status !== "active") {
@@ -179,6 +189,7 @@ export async function createArea(ctx: OrgContext, projectId: string, input: { na
   const name = normalizeAreaName(z.string().min(1).max(120).parse(input.name));
   const [{ n }] = await db.select({ n: count() }).from(areas).where(inOrg(ctx, areas, eq(areas.projectId, projectId)));
   const [a] = await db.insert(areas).values({ orgId: ctx.orgId, projectId, name, kind: input.kind ?? "room", floor: input.floor ?? null, sortOrder: n }).returning();
+  await audit(ctx, "area.create", { type: "area", id: a.id }, { projectId, name });
   return a;
 }
 /** Find an area by case-insensitive name or create it — used by voice location recognition. */
@@ -189,22 +200,27 @@ export async function findOrCreateArea(ctx: OrgContext, projectId: string, name:
 }
 export async function renameArea(ctx: OrgContext, id: string, name: string) {
   assertRole(ctx, "member");
-  await owned(ctx, areas, id, "Area");
-  const [a] = await db.update(areas).set({ name: normalizeAreaName(name) }).where(inOrg(ctx, areas, eq(areas.id, id))).returning();
+  const cur = await owned(ctx, areas, id, "Area");
+  const next = normalizeAreaName(z.string().trim().min(1, "Area name is required").max(120).parse(name));
+  const [a] = await db.update(areas).set({ name: next }).where(inOrg(ctx, areas, eq(areas.id, id))).returning();
+  await audit(ctx, "area.rename", { type: "area", id }, { projectId: cur.projectId, from: cur.name, name: next });
   return a;
 }
 export async function deleteArea(ctx: OrgContext, id: string) {
   assertRole(ctx, "member");
-  await owned(ctx, areas, id, "Area");
+  const cur = await owned(ctx, areas, id, "Area");
   await db.delete(areas).where(inOrg(ctx, areas, eq(areas.id, id)));
+  await audit(ctx, "area.delete", { type: "area", id }, { projectId: cur.projectId, name: cur.name });
 }
 export async function reorderAreas(ctx: OrgContext, projectId: string, orderedIds: string[]) {
   assertRole(ctx, "member");
   await owned(ctx, projects, projectId, "Project");
+  orderedIds = z.array(z.string().uuid()).max(500).parse(orderedIds);
   await db.transaction(async (tx) => {
     for (let i = 0; i < orderedIds.length; i++)
       await tx.update(areas).set({ sortOrder: i }).where(and(eq(areas.id, orderedIds[i]), eq(areas.orgId, ctx.orgId), eq(areas.projectId, projectId)));
   });
+  await audit(ctx, "area.reorder", { type: "project", id: projectId }, { projectId });
 }
 
 /* ─────────── Walkthroughs ─────────── */
@@ -219,7 +235,79 @@ export async function startWalkthrough(ctx: OrgContext, projectId: string, input
 }
 export async function completeWalkthrough(ctx: OrgContext, id: string) {
   assertRole(ctx, "member");
-  await owned(ctx, walkthroughs, id, "Walkthrough");
+  const cur = await owned(ctx, walkthroughs, id, "Walkthrough");
   const [w] = await db.update(walkthroughs).set({ status: "completed", completedAt: new Date() }).where(inOrg(ctx, walkthroughs, eq(walkthroughs.id, id))).returning();
+  await audit(ctx, "walkthrough.complete", { type: "walkthrough", id }, { projectId: cur.projectId, title: cur.title });
   return w;
+}
+
+/* ─────────── Summary, activity, dashboard ─────────── */
+export interface ProjectSummary {
+  areas: number;
+  observations: number;
+  scopeItems: number;
+  needsReview: number;
+  photos: number;
+  documents: number;
+  openWalkthroughs: number;
+}
+
+/** Counts for the project overview. Every subquery is filtered by org AND project. */
+export async function getProjectSummary(ctx: OrgContext, id: string): Promise<ProjectSummary> {
+  await owned(ctx, projects, id, "Project");
+  const o = ctx.orgId;
+  const r = await db.execute<Record<keyof ProjectSummary, string | number>>(sql`
+    select
+      (select count(*) from areas where org_id = ${o} and project_id = ${id}) as "areas",
+      (select count(*) from observations where org_id = ${o} and project_id = ${id}) as "observations",
+      (select count(*) from scope_items where org_id = ${o} and project_id = ${id} and change_order_id is null and status <> 'excluded') as "scopeItems",
+      (select count(*) from scope_items where org_id = ${o} and project_id = ${id} and needs_review = true and status <> 'excluded') as "needsReview",
+      (select count(*) from photos where org_id = ${o} and project_id = ${id}) as "photos",
+      (select count(*) from documents where org_id = ${o} and project_id = ${id}) as "documents",
+      (select count(*) from walkthroughs where org_id = ${o} and project_id = ${id} and status = 'in_progress') as "openWalkthroughs"`);
+  const row = r.rows[0];
+  return {
+    areas: Number(row.areas), observations: Number(row.observations), scopeItems: Number(row.scopeItems), needsReview: Number(row.needsReview),
+    photos: Number(row.photos), documents: Number(row.documents), openWalkthroughs: Number(row.openWalkthroughs),
+  };
+}
+
+export const ACTIVITY_PAGE_SIZE = 30;
+/** Project activity feed (audit events), newest first. */
+export async function listProjectActivity(ctx: OrgContext, projectId: string, page = 1) {
+  await owned(ctx, projects, projectId, "Project");
+  const p = Math.max(1, Math.floor(page) || 1);
+  const rows = await db
+    .select({ event: auditEvents, userName: users.name })
+    .from(auditEvents)
+    .leftJoin(users, eq(users.id, auditEvents.userId))
+    .where(and(eq(auditEvents.orgId, ctx.orgId), eq(auditEvents.projectId, projectId)))
+    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+    .limit(ACTIVITY_PAGE_SIZE + 1)
+    .offset((p - 1) * ACTIVITY_PAGE_SIZE);
+  return { items: rows.slice(0, ACTIVITY_PAGE_SIZE), page: p, hasMore: rows.length > ACTIVITY_PAGE_SIZE };
+}
+
+/** Scope items flagged for review, grouped by (non-archived) project. */
+export async function reviewQueue(ctx: OrgContext) {
+  const rows = await db.execute<{ project_id: string; name: string; reference_number: string; n: string | number }>(sql`
+    select p.id as project_id, p.name, p.reference_number, count(si.id) as n
+    from scope_items si
+    join projects p on p.id = si.project_id and p.org_id = ${ctx.orgId}
+    where si.org_id = ${ctx.orgId} and si.needs_review = true and si.status <> 'excluded' and p.status <> 'archived'
+    group by p.id, p.name, p.reference_number, p.updated_at
+    order by p.updated_at desc
+    limit 20`);
+  const projectsWithReview = rows.rows.map((r) => ({ projectId: r.project_id, name: r.name, referenceNumber: r.reference_number, count: Number(r.n) }));
+  return { total: projectsWithReview.reduce((a, r) => a + r.count, 0), projects: projectsWithReview };
+}
+
+export async function recentDocuments(ctx: OrgContext, limit = 5) {
+  return db
+    .select({ id: documents.id, title: documents.title, number: documents.number, kind: documents.kind, updatedAt: documents.updatedAt, projectId: projects.id, projectName: projects.name })
+    .from(documents)
+    .innerJoin(projects, and(eq(projects.id, documents.projectId), eq(projects.orgId, ctx.orgId)))
+    .where(inOrg(ctx, documents))
+    .orderBy(desc(documents.updatedAt))
+    .limit(Math.min(Math.max(limit, 1), 50));
 }
