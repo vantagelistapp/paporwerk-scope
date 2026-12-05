@@ -25,7 +25,7 @@ npm test
 | Piece | State |
 |---|---|
 | Hourly scheduled task created | ✅ created 2026-12-05 09:55 UTC, next run 10:55 UTC |
-| Scheduled wake actually delivered | ⏳ one-shot test wake set for 09:59 UTC — see RESUME_LOG |
+| Scheduled wake actually delivered | ✅ verified 09:59:29 UTC (see RESUME_LOG) |
 | Execution lock acquire/refuse | ✅ tested (second owner refused) |
 | Bundle backup to shared folder | ✅ |
 | Resume after usage-limit reset | ⚠️ cannot be tested ahead of time; hourly retry is the fallback |

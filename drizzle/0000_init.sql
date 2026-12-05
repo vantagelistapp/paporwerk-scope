@@ -409,6 +409,7 @@ CREATE TABLE "scope_items" (
 	"waste_pct" numeric(7, 4),
 	"markup_pct" numeric(7, 4),
 	"taxable" boolean DEFAULT true NOT NULL,
+	"is_credit" boolean DEFAULT false NOT NULL,
 	"created_by" uuid,
 	"updated_by" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -464,6 +465,13 @@ CREATE TABLE "transcripts" (
 	"status" text DEFAULT 'ready' NOT NULL,
 	"edited_by" uuid,
 	"edited_at" timestamp with time zone,
+	"walkthrough_id" uuid,
+	"area_id" uuid,
+	"client_id" text,
+	"processing_status" text DEFAULT 'pending' NOT NULL,
+	"processing_error" text,
+	"processed_at" timestamp with time zone,
+	"processing_meta" jsonb,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -581,6 +589,8 @@ ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_org_id_organizations_id_fk
 ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_recording_id_recordings_id_fk" FOREIGN KEY ("recording_id") REFERENCES "public"."recordings"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_project_id_projects_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."projects"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_edited_by_users_id_fk" FOREIGN KEY ("edited_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_walkthrough_id_walkthroughs_id_fk" FOREIGN KEY ("walkthrough_id") REFERENCES "public"."walkthroughs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transcripts" ADD CONSTRAINT "transcripts_area_id_areas_id_fk" FOREIGN KEY ("area_id") REFERENCES "public"."areas"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "walkthroughs" ADD CONSTRAINT "walkthroughs_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "walkthroughs" ADD CONSTRAINT "walkthroughs_project_id_projects_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."projects"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "walkthroughs" ADD CONSTRAINT "walkthroughs_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -614,6 +624,9 @@ CREATE INDEX "scope_items_co_idx" ON "scope_items" USING btree ("change_order_id
 CREATE INDEX "sessions_user_idx" ON "sessions" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "share_links_token_uq" ON "share_links" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "templates_org_idx" ON "templates" USING btree ("org_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "templates_system_key_uq" ON "templates" USING btree ("system_key");--> statement-breakpoint
 CREATE INDEX "transcripts_project_idx" ON "transcripts" USING btree ("org_id","project_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "transcripts_client_uq" ON "transcripts" USING btree ("org_id","client_id");--> statement-breakpoint
+CREATE INDEX "transcripts_recording_idx" ON "transcripts" USING btree ("recording_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "users_email_uq" ON "users" USING btree (lower("email"));--> statement-breakpoint
 CREATE INDEX "walkthroughs_project_idx" ON "walkthroughs" USING btree ("org_id","project_id");

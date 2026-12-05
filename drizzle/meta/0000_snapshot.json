@@ -1,5 +1,5 @@
 {
-  "id": "3d8dc66b-7ae8-48b4-ad55-fc685bdf3f56",
+  "id": "176b14fd-3ee8-4f4b-ad48-57919264e0b9",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3918,6 +3918,13 @@
           "notNull": true,
           "default": true
         },
+        "is_credit": {
+          "name": "is_credit",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -4397,6 +4404,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "templates_system_key_uq": {
+          "name": "templates_system_key_uq",
+          "columns": [
+            {
+              "expression": "system_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4499,6 +4521,49 @@
           "primaryKey": false,
           "notNull": false
         },
+        "walkthrough_id": {
+          "name": "walkthrough_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "area_id": {
+          "name": "area_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processing_status": {
+          "name": "processing_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "processing_error": {
+          "name": "processing_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processing_meta": {
+          "name": "processing_meta",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4519,6 +4584,42 @@
             },
             {
               "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transcripts_client_uq": {
+          "name": "transcripts_client_uq",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transcripts_recording_idx": {
+          "name": "transcripts_recording_idx",
+          "columns": [
+            {
+              "expression": "recording_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4576,6 +4677,32 @@
           "tableTo": "users",
           "columnsFrom": [
             "edited_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "transcripts_walkthrough_id_walkthroughs_id_fk": {
+          "name": "transcripts_walkthrough_id_walkthroughs_id_fk",
+          "tableFrom": "transcripts",
+          "tableTo": "walkthroughs",
+          "columnsFrom": [
+            "walkthrough_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "transcripts_area_id_areas_id_fk": {
+          "name": "transcripts_area_id_areas_id_fk",
+          "tableFrom": "transcripts",
+          "tableTo": "areas",
+          "columnsFrom": [
+            "area_id"
           ],
           "columnsTo": [
             "id"
