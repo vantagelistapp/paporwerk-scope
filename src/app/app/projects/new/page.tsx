@@ -1,7 +1,7 @@
-import { PageHeader } from "@/components/ui";
 import { requireCtx } from "@/server/auth/session";
 import { listCustomers, listProperties, projectLimitStatus } from "@/server/services/projects";
 import { NewProjectForm } from "@/components/projects/new-project-form";
+import { ScreenTopBar } from "@/components/capture/top-bar";
 import { formatAddress } from "@/components/projects/format";
 import { PROJECT_MODES, type ProjectMode } from "@/lib/contracts/domain";
 
@@ -14,8 +14,8 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
   const mode = (PROJECT_MODES as readonly string[]).includes(sp.mode ?? "") ? (sp.mode as ProjectMode) : "quick_scope";
   const propertyId = props.some((p) => p.p.id === sp.propertyId) ? sp.propertyId : undefined;
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="New project" back={{ href: "/app/projects", label: "Projects" }} />
+    <div className="mx-auto max-w-xl">
+      <ScreenTopBar title="New Project" close="/app/projects" />
       <NewProjectForm
         defaultMode={mode}
         defaultPropertyId={propertyId}

@@ -18,7 +18,7 @@ const csp = [
   "media-src 'self' blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
-  "worker-src 'self'",
+  "worker-src 'self' blob:", // blob: for the pdf.js report preview worker fallback
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

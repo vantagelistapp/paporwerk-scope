@@ -154,6 +154,17 @@ export async function linkScopePhotoAction(projectId: string, id: string, photoI
   });
 }
 
+/** Links freshly uploaded photos (from the item screen's "+" tile) to the item. */
+export async function linkUploadedPhotosAction(projectId: string, id: string, photoIds: string[]): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    const ctx = await itemInProject(projectId, id);
+    for (const photoId of photoIds.slice(0, 50)) await linkPhotoToScopeItem(ctx, photoId, id);
+    reval(projectId, id);
+    revalidatePath(`/app/projects/${projectId}/photos`);
+    return null;
+  });
+}
+
 export async function addPhraseAction(kind: PhraseKind, text: string, trade: string | null): Promise<ActionResult<{ id: string; text: string }>> {
   return toResult(async () => {
     const p = await addSavedPhrase(await requireCtx(), { kind, text, trade: trade as never });

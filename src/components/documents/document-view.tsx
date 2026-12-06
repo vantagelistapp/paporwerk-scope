@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
 import { cn } from "@/components/ui/cn";
+import paper from "./paper.module.css";
 import {
   PRIORITY_LABELS,
   PUNCH_STATUS_LABELS,
@@ -48,7 +49,7 @@ export function DocumentView({
   return (
     <article
       style={brand}
-      className={cn("doc-view relative overflow-hidden rounded-2xl border border-border bg-surface text-text shadow-card print:rounded-none print:border-0 print:shadow-none", className)}
+      className={cn(paper.paper, "doc-view relative overflow-hidden rounded-2xl border border-border bg-surface text-text shadow-card print:rounded-none print:border-0 print:shadow-none", className)}
     >
       <div className="h-1.5 w-full bg-[var(--doc-brand)]" aria-hidden />
       <div className="px-5 py-6 sm:px-10 sm:py-9 print:px-0">
@@ -59,7 +60,7 @@ export function DocumentView({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={media.logo} alt={s.org.name} className="max-h-12 max-w-[200px] object-contain" />
             ) : (
-              <div className={cn("text-xl font-semibold tracking-tight", s.org.branded && "text-[var(--doc-brand)] dark:text-brand")}>{s.org.name}</div>
+              <div className={cn("text-xl font-semibold tracking-tight", s.org.branded && "text-[var(--doc-brand)]")}>{s.org.name}</div>
             )}
           </div>
           <div className="text-xs leading-relaxed text-muted sm:text-right">
@@ -75,7 +76,7 @@ export function DocumentView({
 
         {/* Title block */}
         <div className="pt-6">
-          <div className="text-xs font-semibold tracking-[0.14em] text-[var(--doc-brand)] uppercase dark:text-brand">{s.kindLabel}</div>
+          <div className="text-xs font-semibold tracking-[0.14em] text-[var(--doc-brand)] uppercase">{s.kindLabel}</div>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-balance sm:text-[28px]">{s.title}</h1>
           <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
             <Meta label="Document no." value={s.number} />
@@ -138,7 +139,7 @@ export function DocumentView({
           <span className="tabular">
             {s.revisionCode} · Integrity {snapshotSha256.slice(0, 12)}
           </span>
-          {!s.org.branded ? <span className="w-full text-subtle">Prepared with PAPORWERK Scope</span> : null}
+          {(s.org.poweredBy ?? !s.org.branded) ? <span className="w-full text-subtle">Prepared with PAPORWERK Scope</span> : null}
         </footer>
       </div>
     </article>
@@ -147,7 +148,7 @@ export function DocumentView({
   function Block({ b }: { b: SnapshotBlock }): ReactNode {
     switch (b.type) {
       case "heading":
-        return <h3 className="text-base font-semibold text-[var(--doc-brand)] dark:text-brand">{b.text}</h3>;
+        return <h3 className="text-base font-semibold text-[var(--doc-brand)]">{b.text}</h3>;
       case "paragraph":
         return b.tone === "notice" ? <Notice>{b.text}</Notice> : <p className={cn("whitespace-pre-line text-[15px] leading-relaxed", b.tone === "muted" && "text-muted")}>{b.text}</p>;
       case "keyValues":
@@ -161,12 +162,12 @@ export function DocumentView({
       case "list":
         return (
           <div>
-            {b.title ? <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)] dark:text-brand">{b.title}</h3> : null}
+            {b.title ? <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)]">{b.title}</h3> : null}
             <Bullets items={b.items} />
           </div>
         );
       case "scope":
-        return <ScopeGroups groups={b.groups} showPricing={b.showPricing} showTrace={b.showTrace} />;
+        return <ScopeGroups groups={b.groups} showPricing={b.showPricing} showTrace={b.showTrace} showQuantities={b.showQuantities !== false} />;
       case "observations":
         return (
           <div className="space-y-5">
@@ -270,7 +271,7 @@ export function DocumentView({
     }
   }
 
-  function ScopeGroups({ groups, showPricing, showTrace }: { groups: SnapshotScopeGroup[]; showPricing: boolean; showTrace: boolean }) {
+  function ScopeGroups({ groups, showPricing, showTrace, showQuantities }: { groups: SnapshotScopeGroup[]; showPricing: boolean; showTrace: boolean; showQuantities: boolean }) {
     return (
       <div className="space-y-6">
         {groups.map((g) => (
@@ -281,7 +282,7 @@ export function DocumentView({
             <ol className="divide-y divide-border border-y border-border">
               {g.items.map((i) => {
                 const meta = scopeItemMetaLine(i, s.options.organizeBy);
-                const q = itemQuantityText(i);
+                const q = showQuantities ? itemQuantityText(i) : "";
                 return (
                   <li key={i.id} className="grid grid-cols-[2.5rem_1fr] gap-x-2 py-3 break-inside-avoid sm:grid-cols-[2.5rem_1fr_8rem_auto]">
                     <span className="pt-0.5 text-sm text-muted tabular">{i.ref}</span>
@@ -349,7 +350,7 @@ export function DocumentView({
           </div>
         </dl>
         <div>
-          <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)] dark:text-brand">Calculation notes</h3>
+          <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)]">Calculation notes</h3>
           <Bullets items={[...p.assumptions, ...(p.validDays ? [`Prepared for review; figures may need to be revisited after ${p.validDays} days.`] : []), ...(p.notes ? [p.notes] : [])]} />
         </div>
       </div>
@@ -418,7 +419,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 function GroupTitle({ children }: { children: ReactNode }) {
-  return <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)] break-after-avoid dark:text-brand">{children}</h3>;
+  return <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)] break-after-avoid">{children}</h3>;
 }
 function Bullets({ items }: { items: string[] }) {
   return (

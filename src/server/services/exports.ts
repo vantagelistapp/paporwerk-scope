@@ -1,10 +1,13 @@
 import "server-only";
-import { asc, eq, getTableColumns, getTableName, is, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, getTableName, inArray, is, isNull, sql } from "drizzle-orm";
 import { PgTable, type PgColumn } from "drizzle-orm/pg-core";
 import JSZip from "jszip";
 import { db } from "@/server/db";
 import * as schema from "@/server/db/schema";
-import { documentRevisions, memberships, organizations, photos, recordings, users } from "@/server/db/schema";
+import { annotations, areas, documentRevisions, memberships, organizations, photos, projects, recordings, scopeItemPhotos, scopeItems, users } from "@/server/db/schema";
+import { inOrg, owned } from "@/server/tenancy";
+import { prepareImages } from "@/server/pdf/images";
+import { renderDocumentDocx } from "@/server/docx/render";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { audit } from "@/server/audit";
@@ -60,6 +63,170 @@ export function snapshotToCsv(s: DocumentSnapshot): string {
 export async function revisionCsv(ctx: OrgContext, revisionId: string) {
   const { revision, snapshot } = await getRevisionById(ctx, revisionId);
   return { csv: snapshotToCsv(snapshot), filename: `${revision.revisionCode.replace(/\s+/g, "-")}${revision.status === "draft" ? "-DRAFT" : ""}.csv` };
+}
+
+/* ═══════════════════════ DOCX ═══════════════════════ */
+
+/** Editable Word document of a revision's frozen snapshot (same content as the PDF). */
+export async function revisionDocx(ctx: OrgContext, revisionId: string) {
+  const { revision, snapshot } = await getRevisionById(ctx, revisionId);
+  const images = await prepareImages(snapshot);
+  const docx = await renderDocumentDocx(snapshot, { status: revision.status as "draft" | "approved" | "superseded", snapshotSha256: revision.snapshotSha256, images });
+  return { docx, filename: `${revision.revisionCode.replace(/\s+/g, "-")}${revision.status === "draft" ? "-DRAFT" : ""}.docx` };
+}
+
+/* ═══════════════════════ Project photo package (ZIP) ═══════════════════════ */
+
+/** Number of (non-duplicate) photos a project's photo package would contain. */
+export async function projectPhotoCount(ctx: OrgContext, projectId: string): Promise<number> {
+  const project = await owned(ctx, projects, projectId, "Project");
+  const [r] = await db.select({ n: sql<string>`count(*)` }).from(photos).where(inOrg(ctx, photos, eq(photos.projectId, project.id), isNull(photos.duplicateOfId)));
+  return Number(r?.n ?? 0);
+}
+
+export const PHOTO_PACKAGE_MAX_BYTES = 500 * 1024 * 1024;
+const MIME_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/gif": "gif" };
+
+/** Safe folder/file segment: letters, digits, space, - _ . ; no traversal. */
+function safeSegment(v: string, fallback: string): string {
+  const out = v.normalize("NFKD").replace(/[^\w .-]+/g, "").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 60);
+  return out || fallback;
+}
+function stamp(d: Date): string {
+  return d.toISOString().slice(0, 16).replace("T", "_").replace(":", "");
+}
+
+export const PHOTO_MANIFEST_HEADERS = [
+  "File", "Annotated file", "Area", "Phase", "Taken at", "Time source", "Captured at", "Caption", "Confirmed AI description", "Linked scope items", "Original SHA-256", "Note",
+];
+
+/**
+ * ZIP of a project's original photos, one folder per area (`<area>/<NN>-<phase>-<takenAt>.<ext>`),
+ * the flattened annotated render next to it when present (`…-annotated.jpg`), and a `photos.csv`
+ * manifest. Unconfirmed AI descriptions are never included. Stops adding files beyond `maxBytes`
+ * and says so in the manifest.
+ */
+export async function projectPhotoPackage(ctx: OrgContext, projectId: string, opts: { maxBytes?: number } = {}) {
+  const project = await owned(ctx, projects, projectId, "Project");
+  const maxBytes = opts.maxBytes ?? PHOTO_PACKAGE_MAX_BYTES;
+  const rows = await db
+    .select({ p: photos, renderedKey: annotations.renderedKey, areaName: areas.name, areaOrder: areas.sortOrder })
+    .from(photos)
+    .leftJoin(annotations, and(eq(annotations.photoId, photos.id), eq(annotations.orgId, ctx.orgId)))
+    .leftJoin(areas, and(eq(areas.id, photos.areaId), eq(areas.orgId, ctx.orgId)))
+    .where(inOrg(ctx, photos, eq(photos.projectId, project.id), isNull(photos.duplicateOfId)))
+    .orderBy(asc(photos.capturedAt), asc(photos.id));
+  const time = (p: typeof photos.$inferSelect) => p.takenAt ?? p.capturedAt;
+  rows.sort((a, b) => (a.areaOrder ?? 1e9) - (b.areaOrder ?? 1e9) || (a.areaName ?? "").localeCompare(b.areaName ?? "") || time(a.p).getTime() - time(b.p).getTime() || a.p.id.localeCompare(b.p.id));
+
+  // Linked scope items: explicit photo links + items created from the photo's observation.
+  const ids = rows.map((r) => r.p.id);
+  const linked = new Map<string, string[]>();
+  const push = (pid: string, label: string) => {
+    const l = linked.get(pid) ?? [];
+    if (!l.includes(label)) l.push(label);
+    linked.set(pid, l);
+  };
+  if (ids.length) {
+    const links = await db
+      .select({ photoId: scopeItemPhotos.photoId, action: scopeItems.proposedAction })
+      .from(scopeItemPhotos)
+      .innerJoin(scopeItems, and(eq(scopeItems.id, scopeItemPhotos.scopeItemId), eq(scopeItems.orgId, ctx.orgId)))
+      .where(inOrg(ctx, scopeItemPhotos, inArray(scopeItemPhotos.photoId, ids)));
+    for (const l of links) push(l.photoId, l.action);
+    const obsIds = [...new Set(rows.map((r) => r.p.observationId).filter((x): x is string => !!x))];
+    if (obsIds.length) {
+      const items = await db
+        .select({ observationId: scopeItems.observationId, action: scopeItems.proposedAction })
+        .from(scopeItems)
+        .where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, project.id), inArray(scopeItems.observationId, obsIds)));
+      for (const r of rows) for (const it of items) if (r.p.observationId && it.observationId === r.p.observationId) push(r.p.id, it.action);
+    }
+  }
+
+  const zip = new JSZip();
+  const folders = new Map<string, string>(); // areaId|none → folder
+  const used = new Set<string>();
+  const counters = new Map<string, number>();
+  const manifest: unknown[][] = [];
+  const prefix = `org/${ctx.orgId}/`;
+  let total = 0;
+  let included = 0;
+  let skipped = 0;
+  let limitHit = false;
+  for (const r of rows) {
+    const p = r.p;
+    const fkey = p.areaId ?? "none";
+    let folder = folders.get(fkey);
+    if (!folder) {
+      const base = safeSegment(r.areaName ?? "General", "Area");
+      folder = base;
+      for (let n = 2; used.has(folder.toLowerCase()); n++) folder = `${base} (${n})`;
+      used.add(folder.toLowerCase());
+      folders.set(fkey, folder);
+    }
+    const nn = (counters.get(folder) ?? 0) + 1;
+    counters.set(folder, nn);
+    const ext = MIME_EXT[p.mimeType.toLowerCase()] ?? (p.originalKey.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase() || "jpg");
+    const base = `${folder}/${String(nn).padStart(2, "0")}-${safeSegment(p.phase, "general")}-${stamp(time(p))}`;
+    let file = "";
+    let annotatedFile = "";
+    let note = "";
+    if (limitHit || total + p.sizeBytes > maxBytes) {
+      limitHit = true;
+      skipped++;
+      note = `Not included: package limit of ${Math.round(maxBytes / 1048576)} MB reached. Download the remaining photos from the project.`;
+    } else if (!p.originalKey.startsWith(prefix)) {
+      note = "Not included: storage key outside this organization.";
+    } else {
+      try {
+        const buf = await storage().get(p.originalKey);
+        file = `${base}.${ext}`;
+        zip.file(file, buf, { compression: "STORE", date: time(p) });
+        total += buf.length;
+        included++;
+      } catch {
+        note = "Original file is missing from storage.";
+      }
+      if (r.renderedKey && r.renderedKey.startsWith(prefix) && file) {
+        try {
+          const ann = await storage().get(r.renderedKey);
+          if (total + ann.length <= maxBytes) {
+            annotatedFile = `${base}-annotated.jpg`;
+            zip.file(annotatedFile, ann, { compression: "STORE", date: time(p) });
+            total += ann.length;
+          } else note = "Annotated version not included: package size limit reached.";
+        } catch {
+          note = "Annotated version is missing from storage.";
+        }
+      }
+    }
+    manifest.push([
+      file, annotatedFile, r.areaName ?? "General", p.phase, time(p).toISOString(), p.takenAt ? "EXIF" : "Capture time", p.capturedAt.toISOString(),
+      p.caption, p.aiDescriptionStatus === "confirmed" ? p.aiDescription : null, (linked.get(p.id) ?? []).join("; "), p.sha256, note,
+    ]);
+  }
+  zip.file("photos.csv", `\uFEFF${toCsv(PHOTO_MANIFEST_HEADERS, manifest)}`);
+  zip.file(
+    "README.txt",
+    [
+      `Photo package — ${project.name} (${project.referenceNumber})`,
+      `Exported ${new Date().toISOString()}`,
+      "",
+      "<area>/NN-<phase>-<taken>.<ext>   original photo exactly as uploaded (unaltered)",
+      "<area>/NN-…-annotated.jpg          flattened copy with markup, when the photo was annotated",
+      "photos.csv                         caption, confirmed description, area, phase, times, linked scope items, checksum",
+      "",
+      "Times are UTC. 'Taken at' is the camera (EXIF) time when available, otherwise the upload time.",
+      "AI photo descriptions appear only after a person confirmed them.",
+      ...(skipped ? ["", `${skipped} photo(s) were not included because the package reached ${Math.round(maxBytes / 1048576)} MB. See photos.csv.`] : []),
+      "",
+    ].join("\n"),
+  );
+  const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 1 } });
+  await audit(ctx, "project.photo_export", { type: "project", id: project.id }, { projectId: project.id, photos: included, skipped, bytes: buf.length });
+  const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
+  return { zip: buf, filename: `${slug}-photos-${new Date().toISOString().slice(0, 10)}.zip`, included, skipped, bytes: buf.length };
 }
 
 /* ═══════════════════════ Organization export ═══════════════════════ */

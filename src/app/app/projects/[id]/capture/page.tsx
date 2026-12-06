@@ -3,13 +3,12 @@ import { canEdit } from "@/server/context";
 import { env } from "@/server/env";
 import { startWalkthrough } from "@/server/services/projects";
 import { listCaptureFeed, serverTranscriptionAvailable } from "@/server/services/transcripts";
-import { CaptureScreen } from "@/components/capture/capture-screen";
+import { CaptureHub } from "@/components/capture/capture-hub";
+import { ScreenTopBar } from "@/components/capture/top-bar";
 import { loadProject } from "../_data";
+import { WALKTHROUGH_MODES } from "./_context";
 
 export const metadata = { title: "Capture" };
-
-/** Modes where captures belong to a walkthrough session (one is started automatically). */
-const WALKTHROUGH_MODES = new Set(["walkthrough", "condition_report"]);
 
 export default async function CapturePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ walkthrough?: string | string[] }> }) {
   const { id } = await params;
@@ -34,10 +33,12 @@ export default async function CapturePage({ params, searchParams }: { params: Pr
   }
 
   const entries = await listCaptureFeed(ctx, id, { walkthroughId, limit: 60 });
+  const itemQs = walkthroughId ? `?walkthrough=${encodeURIComponent(walkthroughId)}` : "";
 
   return (
-    <div className="mx-auto max-w-2xl pt-4">
-      <CaptureScreen
+    <div className="mx-auto max-w-xl">
+      <ScreenTopBar title="Capture" back={`/app/projects/${id}`} />
+      <CaptureHub
         projectId={id}
         areas={areas.map((a) => ({ id: a.id, name: a.name }))}
         walkthroughs={walkthroughs.map((w) => ({ id: w.id, title: w.title, status: w.status }))}
@@ -47,6 +48,7 @@ export default async function CapturePage({ params, searchParams }: { params: Pr
         canEdit={editable && project.status !== "archived"}
         serverTranscription={serverTranscriptionAvailable()}
         maxUploadMb={env().MAX_UPLOAD_MB}
+        manualItemHref={`/app/projects/${id}/capture/item${itemQs}`}
       />
     </div>
   );

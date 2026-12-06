@@ -80,6 +80,7 @@ export function useRecorder(onChunk: (chunk: RecordedChunk) => void) {
   const chunkStartRef = useRef<number>(0);
   const mimeRef = useRef<string>("");
   const ctxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
   const wakeRef = useRef<WakeLockSentinelLike | null>(null);
   const onChunkRef = useRef(onChunk);
@@ -127,6 +128,7 @@ export function useRecorder(onChunk: (chunk: RecordedChunk) => void) {
     streamRef.current = null;
     void ctxRef.current?.close().catch(() => undefined);
     ctxRef.current = null;
+    analyserRef.current = null;
     void wakeRef.current?.release().catch(() => undefined);
     wakeRef.current = null;
     setLevel(0);
@@ -169,7 +171,9 @@ export function useRecorder(onChunk: (chunk: RecordedChunk) => void) {
         const src = ac.createMediaStreamSource(stream);
         const an = ac.createAnalyser();
         an.fftSize = 512;
+        an.smoothingTimeConstant = 0.6;
         src.connect(an);
+        analyserRef.current = an;
         const buf = new Uint8Array(an.fftSize);
         let last = 0;
         const tick = (t: number) => {
@@ -253,5 +257,8 @@ export function useRecorder(onChunk: (chunk: RecordedChunk) => void) {
     [],
   );
 
-  return { state, level, error, setError, startedAt, start, stop, cut, chunkElapsed, isActive };
+  /** Live Web Audio analyser for the mic stream while recording (null when idle or unsupported). */
+  const getAnalyser = useCallback(() => analyserRef.current, []);
+
+  return { state, level, error, setError, startedAt, start, stop, cut, chunkElapsed, isActive, getAnalyser };
 }

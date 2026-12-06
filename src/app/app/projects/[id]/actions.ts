@@ -6,6 +6,7 @@ import { toResult, type ActionResult } from "@/server/action";
 import {
   completeWalkthrough, createArea, deleteArea, renameArea, reorderAreas, startWalkthrough, updateProject,
 } from "@/server/services/projects";
+import { updateProjectNotes } from "@/server/services/project-notes";
 
 const refresh = (projectId: string) => revalidatePath(`/app/projects/${projectId}`, "layout");
 
@@ -71,4 +72,13 @@ export async function updateProjectAction(projectId: string, _prev: unknown, fd:
     revalidatePath("/app");
   }
   return r;
+}
+
+/** Autosave for the project Notes tab. No revalidation: the textarea owns its state while editing. */
+export async function saveProjectNotesAction(projectId: string, notes: string): Promise<ActionResult<{ savedAt: string }>> {
+  const ctx = await requireCtx();
+  return toResult(async () => {
+    const r = await updateProjectNotes(ctx, projectId, notes);
+    return { savedAt: r.updatedAt.toISOString() };
+  });
 }

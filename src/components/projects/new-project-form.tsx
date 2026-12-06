@@ -1,47 +1,79 @@
 "use client";
 import Link from "next/link";
-import { useActionState, useMemo, useState } from "react";
-import { Camera, ClipboardCheck, FilePlus2, Footprints, ListChecks, Zap, type LucideIcon } from "lucide-react";
-import { Button, Field, FormError, Input, Select } from "@/components/ui";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Camera, Check, ChevronRight, ClipboardCheck, FilePlus2, Footprints, Hammer, ImagePlus, ListChecks, Loader2, MapPin, Plus, Trash2, User, type LucideIcon,
+} from "lucide-react";
+import { Button, Field, FormError, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { PROJECT_MODES, PROJECT_MODE_LABELS, type ProjectMode } from "@/lib/contracts/domain";
-import { createProjectAction, type CreateProjectResult } from "@/app/app/projects/new/actions";
+import { PROJECT_MODES, type ProjectMode } from "@/lib/contracts/domain";
+import { uploadPhoto } from "@/components/photos/upload-client";
+import { createProjectAction, setProjectCoverAction, type CreateProjectResult } from "@/app/app/projects/new/actions";
+import { Sheet } from "./sheet";
 
-const MODE_META: Record<ProjectMode, { icon: LucideIcon; blurb: string }> = {
-  quick_scope: { icon: Zap, blurb: "Talk through a job and leave with a scope of work." },
-  walkthrough: { icon: Footprints, blurb: "Room-by-room notes, photos and measurements." },
-  condition_report: { icon: ClipboardCheck, blurb: "Record existing conditions for move-in, move-out or turnover." },
-  project_documentation: { icon: Camera, blurb: "Dated site visits and before/after photos as work progresses." },
-  change_order: { icon: FilePlus2, blurb: "Document added or changed work on a job." },
-  punch_list: { icon: ListChecks, blurb: "List what's left to finish, then verify it." },
+/** Friendly, contractor-facing names for the project modes (the mode semantics are unchanged). */
+export const PROJECT_TYPE_META: Record<ProjectMode, { label: string; icon: LucideIcon; blurb: string }> = {
+  quick_scope: { label: "Renovation / Remodel", icon: Hammer, blurb: "Talk through the job and leave with a scope of work." },
+  walkthrough: { label: "Property Walkthrough", icon: Footprints, blurb: "Room-by-room notes, photos and measurements." },
+  condition_report: { label: "Condition Report", icon: ClipboardCheck, blurb: "Existing conditions for move-in, move-out or turnover." },
+  project_documentation: { label: "Progress Documentation", icon: Camera, blurb: "Dated site visits and before/after photos as work progresses." },
+  change_order: { label: "Change Order", icon: FilePlus2, blurb: "Document added or changed work on a job." },
+  punch_list: { label: "Punch List", icon: ListChecks, blurb: "List what’s left to finish, then verify it." },
 };
 
 type Opt = { id: string; name: string; address?: string | null; customerId?: string | null };
+type SheetId = "client" | "type" | "location" | null;
 
 export function NewProjectForm({ properties, customers, defaultMode, defaultPropertyId, limitMessage }: {
   properties: Opt[]; customers: Opt[]; defaultMode: ProjectMode; defaultPropertyId?: string; limitMessage?: string | null;
 }) {
-  const [state, act, pending] = useActionState<CreateProjectResult | null, FormData>(createProjectAction, null);
+  const router = useRouter();
   const [mode, setMode] = useState<ProjectMode>(defaultMode);
   const [propertyChoice, setPropertyChoice] = useState(defaultPropertyId ?? "");
-  const [newPropName, setNewPropName] = useState("");
-  const [newPropAddress, setNewPropAddress] = useState("");
+  const [newProp, setNewProp] = useState({ address: "", city: "", region: "", postal: "", name: "" });
   const [customerChoice, setCustomerChoice] = useState(() => properties.find((p) => p.id === defaultPropertyId)?.customerId ?? "");
+  const [newCustomerName, setNewCustomerName] = useState("");
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
+  const [sheet, setSheet] = useState<SheetId>(null);
 
-  const propertyLabel = propertyChoice === "new" ? newPropAddress || newPropName : properties.find((p) => p.id === propertyChoice)?.name ?? "";
+  /* Cover photo: previewed locally, uploaded after the project exists. */
+  const [cover, setCover] = useState<{ file: File; url: string } | null>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
+  useEffect(() => () => { if (cover) URL.revokeObjectURL(cover.url); }, [cover]);
+  const [coverStatus, setCoverStatus] = useState<string | null>(null);
+
+  const newPropLabel = [newProp.address, newProp.city].filter(Boolean).join(", ") || newProp.name;
+  const propertyLabel = propertyChoice === "new" ? newPropLabel : properties.find((p) => p.id === propertyChoice)?.address || properties.find((p) => p.id === propertyChoice)?.name || "";
+  const customerLabel = customerChoice === "new" ? newCustomerName.trim() || "New client" : customers.find((c) => c.id === customerChoice)?.name ?? "";
   const smartName = useMemo(() => {
     const date = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    return `${PROJECT_MODE_LABELS[mode]} — ${propertyLabel.trim() || date}`;
-  }, [mode, propertyLabel]);
+    const where = propertyChoice === "new" ? newProp.address || newProp.name : properties.find((p) => p.id === propertyChoice)?.name ?? "";
+    return `${PROJECT_TYPE_META[mode].label} — ${where.trim() || date}`;
+  }, [mode, propertyChoice, newProp.address, newProp.name, properties]);
   const effectiveName = nameTouched ? name : smartName;
+
+  const [state, act, pending] = useActionState<CreateProjectResult | null, FormData>(async (_prev, fd) => {
+    fd.set("hasCover", cover ? "1" : "");
+    const r = await createProjectAction(null, fd);
+    if (!r.ok || !r.data || !cover) return r;
+    // Project exists: upload the cover photo, attach it, then continue.
+    const { projectId, dest } = r.data;
+    setCoverStatus("Uploading cover photo…");
+    const up = await uploadPhoto(cover.file, { projectId }, () => undefined);
+    if (up.status === "uploaded") await setProjectCoverAction(projectId, up.photo.id);
+    router.push(dest);
+    return r;
+  }, null);
 
   const err = state && !state.ok ? state : null;
   const limitHit = (err && "limit" in err) || !!limitMessage;
+  const busy = pending || (!!state?.ok && !!cover);
+  const fieldErr = err && "fieldErrors" in err ? err.fieldErrors : undefined;
 
   return (
-    <form action={act} className="space-y-8">
+    <form action={act} className="space-y-5">
       {limitHit && (
         <div role="alert" className="rounded-2xl border border-warning/40 bg-warning-soft px-4 py-3 text-[15px] text-warning">
           {err?.error ?? limitMessage}{" "}
@@ -50,89 +82,187 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       )}
       {err && !("limit" in err) && <FormError message={err.error} />}
 
-      <fieldset>
-        <legend className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">What are you documenting?</legend>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Cover photo */}
+      <div className="relative -mx-4 sm:mx-0">
+        <button
+          type="button"
+          onClick={() => coverInput.current?.click()}
+          className={cn("relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden border-y border-border sm:rounded-2xl sm:border", !cover && "hero-backdrop")}
+          aria-label={cover ? "Change cover photo" : "Add a cover photo"}
+        >
+          {cover ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={cover.url} alt="Cover photo preview" className="absolute inset-0 size-full object-cover" />
+          ) : (
+            <span className="relative flex flex-col items-center gap-2 text-muted">
+              <span className="flex size-14 items-center justify-center rounded-full border border-brand/40 bg-surface/70 text-brand">
+                <ImagePlus className="size-7" />
+              </span>
+              <span className="text-sm font-medium">Add a cover photo</span>
+              <span className="text-xs text-subtle">Optional — take one or choose from your library</span>
+            </span>
+          )}
+          <span className="absolute right-3 bottom-3 flex size-11 items-center justify-center rounded-xl bg-black/55 text-white backdrop-blur">
+            <Camera className="size-5" />
+          </span>
+        </button>
+        {cover ? (
+          <button
+            type="button"
+            onClick={() => setCover(null)}
+            aria-label="Remove cover photo"
+            className="absolute top-3 right-3 flex size-11 items-center justify-center rounded-xl bg-black/55 text-white backdrop-blur hover:bg-black/70"
+          >
+            <Trash2 className="size-5" />
+          </button>
+        ) : null}
+        <input
+          ref={coverInput}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (f) setCover({ file: f, url: URL.createObjectURL(f) });
+          }}
+        />
+      </div>
+
+      <Field label="Project Name" htmlFor="np-name" error={fieldErr?.name}>
+        <Input id="np-name" name="name" value={effectiveName} onChange={(e) => { setNameTouched(true); setName(e.target.value); }} required maxLength={200} placeholder="e.g. Riverside Remodel" />
+      </Field>
+
+      <PickerRow id="np-client" label="Client" icon={User} value={customerLabel} placeholder="Select or add client" onClick={() => setSheet("client")} />
+      <PickerRow id="np-type" label="Project Type" icon={PROJECT_TYPE_META[mode].icon} value={PROJECT_TYPE_META[mode].label} onClick={() => setSheet("type")} />
+      <PickerRow id="np-location" label="Location" icon={MapPin} value={propertyLabel} placeholder="Select or add a property" onClick={() => setSheet("location")} />
+
+      <Field label="Notes (optional)" htmlFor="np-notes">
+        <Textarea id="np-notes" name="notes" rows={3} maxLength={8000} placeholder="e.g. Full interior remodel, phase 1…" />
+      </Field>
+
+      <div className="sticky bottom-20 z-10 pt-1 lg:static">
+        <Button type="submit" size="xl" variant="primary" className="w-full" disabled={busy}>
+          {busy ? <Loader2 className="size-5 animate-spin" /> : null}
+          {busy ? coverStatus ?? "Creating…" : "Create Project"}
+        </Button>
+      </div>
+
+      {/* Hidden values for choices made in sheets */}
+      <input type="hidden" name="mode" value={mode} />
+      <input type="hidden" name="propertyChoice" value={propertyChoice} />
+      <input type="hidden" name="customerChoice" value={customerChoice} />
+
+      {/* Project type */}
+      <Sheet open={sheet === "type"} onClose={() => setSheet(null)} title="Project Type">
+        <div className="space-y-2" role="radiogroup" aria-label="Project type">
           {PROJECT_MODES.map((m) => {
-            const Icon = MODE_META[m].icon;
-            const selected = mode === m;
+            const meta = PROJECT_TYPE_META[m];
             return (
-              <label key={m} className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-2xl border bg-surface p-4 shadow-card transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
-                selected ? "border-brand ring-1 ring-brand" : "border-border hover:border-border-strong",
-              )}>
-                <input type="radio" name="mode" value={m} checked={selected} onChange={() => setMode(m)} className="sr-only" />
-                <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", selected ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted")}>
-                  <Icon className="size-5" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[15px] font-semibold">{PROJECT_MODE_LABELS[m]}</span>
-                  <span className="mt-0.5 block text-sm text-muted">{MODE_META[m].blurb}</span>
-                </span>
-              </label>
+              <ChoiceRow key={m} name="modeChoice" value={m} checked={mode === m} icon={meta.icon} title={meta.label} sub={meta.blurb}
+                onChoose={() => { setMode(m); setSheet(null); }} />
             );
           })}
         </div>
-      </fieldset>
+      </Sheet>
 
-      <fieldset className="space-y-4">
-        <legend className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">Property</legend>
-        <Field label="Property" htmlFor="np-prop" hint="Optional — you can attach one later.">
-          <Select id="np-prop" name="propertyChoice" value={propertyChoice} onChange={(e) => {
-            setPropertyChoice(e.target.value);
-            const c = properties.find((p) => p.id === e.target.value)?.customerId;
-            if (c && !customerChoice) setCustomerChoice(c);
-          }}>
-            <option value="">No property</option>
-            <option value="new">+ New property…</option>
-            {properties.map((p) => <option key={p.id} value={p.id}>{p.address ? `${p.name} — ${p.address}` : p.name}</option>)}
-          </Select>
-        </Field>
-        {propertyChoice === "new" && (
-          <div className="space-y-4 rounded-2xl border border-border bg-surface-2/50 p-4">
-            <Field label="Street address" htmlFor="np-addr">
-              <Input id="np-addr" name="propertyAddress" value={newPropAddress} onChange={(e) => setNewPropAddress(e.target.value)} autoComplete="street-address" maxLength={200} placeholder="123 Main St" />
-            </Field>
-            <div className="grid grid-cols-[1fr_5rem_6.5rem] gap-2">
-              <Field label="City" htmlFor="np-city"><Input id="np-city" name="propertyCity" autoComplete="address-level2" maxLength={100} /></Field>
-              <Field label="State" htmlFor="np-region"><Input id="np-region" name="propertyRegion" autoComplete="address-level1" maxLength={100} /></Field>
-              <Field label="ZIP" htmlFor="np-zip"><Input id="np-zip" name="propertyPostal" autoComplete="postal-code" inputMode="numeric" maxLength={20} /></Field>
+      {/* Client */}
+      <Sheet open={sheet === "client"} onClose={() => setSheet(null)} title="Client">
+        <div className="space-y-2" role="radiogroup" aria-label="Client">
+          <ChoiceRow name="clientChoice" value="" checked={customerChoice === ""} icon={User} title="No client" sub="You can add one later." onChoose={() => { setCustomerChoice(""); setSheet(null); }} />
+          {customers.map((c) => (
+            <ChoiceRow key={c.id} name="clientChoice" value={c.id} checked={customerChoice === c.id} icon={User} title={c.name} onChoose={() => { setCustomerChoice(c.id); setSheet(null); }} />
+          ))}
+          <ChoiceRow name="clientChoice" value="new" checked={customerChoice === "new"} icon={Plus} title="Add a new client" onChoose={() => setCustomerChoice("new")} />
+          {customerChoice === "new" && (
+            <div className="space-y-4 rounded-2xl border border-border bg-surface-2/50 p-4">
+              <Field label="Client name" htmlFor="np-cname">
+                <Input id="np-cname" name="customerName" value={newCustomerName} onChange={(e) => setNewCustomerName(e.target.value)} maxLength={160} autoComplete="name" />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Email" htmlFor="np-cemail"><Input id="np-cemail" name="customerEmail" type="email" inputMode="email" autoComplete="email" maxLength={200} /></Field>
+                <Field label="Phone" htmlFor="np-cphone"><Input id="np-cphone" name="customerPhone" type="tel" inputMode="tel" autoComplete="tel" maxLength={60} /></Field>
+              </div>
+              <Button type="button" size="lg" className="w-full" disabled={!newCustomerName.trim()} onClick={() => setSheet(null)}>Done</Button>
             </div>
-            <Field label="Property name" htmlFor="np-pname" hint="Optional, e.g. “Oak Ridge Unit 4B”. Defaults to the address.">
-              <Input id="np-pname" name="propertyName" value={newPropName} onChange={(e) => setNewPropName(e.target.value)} maxLength={200} />
-            </Field>
-          </div>
-        )}
-        <Field label="Customer" htmlFor="np-cust" hint="Optional. Who the documents are prepared for.">
-          <Select id="np-cust" name="customerChoice" value={customerChoice} onChange={(e) => setCustomerChoice(e.target.value)}>
-            <option value="">No customer</option>
-            <option value="new">+ New customer…</option>
-            {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
-        </Field>
-        {customerChoice === "new" && (
-          <div className="space-y-4 rounded-2xl border border-border bg-surface-2/50 p-4">
-            <Field label="Customer name" htmlFor="np-cname"><Input id="np-cname" name="customerName" required maxLength={160} autoComplete="name" /></Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Email" htmlFor="np-cemail"><Input id="np-cemail" name="customerEmail" type="email" inputMode="email" autoComplete="email" maxLength={200} /></Field>
-              <Field label="Phone" htmlFor="np-cphone"><Input id="np-cphone" name="customerPhone" type="tel" inputMode="tel" autoComplete="tel" maxLength={60} /></Field>
+          )}
+        </div>
+      </Sheet>
+
+      {/* Location */}
+      <Sheet open={sheet === "location"} onClose={() => setSheet(null)} title="Location">
+        <div className="space-y-2" role="radiogroup" aria-label="Property">
+          <ChoiceRow name="locationChoice" value="" checked={propertyChoice === ""} icon={MapPin} title="No property" sub="You can attach one later." onChoose={() => { setPropertyChoice(""); setSheet(null); }} />
+          {properties.map((p) => (
+            <ChoiceRow key={p.id} name="locationChoice" value={p.id} checked={propertyChoice === p.id} icon={MapPin} title={p.name} sub={p.address && p.address !== p.name ? p.address : undefined}
+              onChoose={() => {
+                setPropertyChoice(p.id);
+                if (p.customerId && !customerChoice) setCustomerChoice(p.customerId);
+                setSheet(null);
+              }} />
+          ))}
+          <ChoiceRow name="locationChoice" value="new" checked={propertyChoice === "new"} icon={Plus} title="Add a new property" onChoose={() => setPropertyChoice("new")} />
+          {propertyChoice === "new" && (
+            <div className="space-y-4 rounded-2xl border border-border bg-surface-2/50 p-4">
+              <Field label="Street address" htmlFor="np-addr">
+                <Input id="np-addr" name="propertyAddress" value={newProp.address} onChange={(e) => setNewProp((s) => ({ ...s, address: e.target.value }))} autoComplete="street-address" maxLength={200} placeholder="1234 Riverside Dr" />
+              </Field>
+              <div className="grid grid-cols-[1fr_5rem_6.5rem] gap-2">
+                <Field label="City" htmlFor="np-city"><Input id="np-city" name="propertyCity" value={newProp.city} onChange={(e) => setNewProp((s) => ({ ...s, city: e.target.value }))} autoComplete="address-level2" maxLength={100} /></Field>
+                <Field label="State" htmlFor="np-region"><Input id="np-region" name="propertyRegion" value={newProp.region} onChange={(e) => setNewProp((s) => ({ ...s, region: e.target.value }))} autoComplete="address-level1" maxLength={100} /></Field>
+                <Field label="ZIP" htmlFor="np-zip"><Input id="np-zip" name="propertyPostal" value={newProp.postal} onChange={(e) => setNewProp((s) => ({ ...s, postal: e.target.value }))} autoComplete="postal-code" inputMode="numeric" maxLength={20} /></Field>
+              </div>
+              <Field label="Property name" htmlFor="np-pname" hint="Optional, e.g. “Oak Ridge Unit 4B”. Defaults to the address.">
+                <Input id="np-pname" name="propertyName" value={newProp.name} onChange={(e) => setNewProp((s) => ({ ...s, name: e.target.value }))} maxLength={200} />
+              </Field>
+              <Button id="np-location-done" type="button" size="lg" className="w-full" disabled={!newProp.address.trim() && !newProp.name.trim()} onClick={() => setSheet(null)}>Done</Button>
             </div>
-          </div>
-        )}
-      </fieldset>
-
-      <fieldset className="space-y-4">
-        <legend className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">Name</legend>
-        <Field label="Project name" htmlFor="np-name" error={err && "fieldErrors" in err ? err.fieldErrors?.name : undefined}>
-          <Input id="np-name" name="name" value={effectiveName} onChange={(e) => { setNameTouched(true); setName(e.target.value); }} required maxLength={200} />
-        </Field>
-      </fieldset>
-
-      <div className="sticky bottom-20 z-10 lg:static">
-        <Button type="submit" size="xl" variant="accent" className="w-full shadow-pop sm:w-auto" disabled={pending}>
-          {pending ? "Creating…" : mode === "punch_list" ? "Create & open punch list" : mode === "change_order" ? "Create & open change orders" : "Create & start capturing"}
-        </Button>
-      </div>
+          )}
+        </div>
+      </Sheet>
     </form>
+  );
+}
+
+function PickerRow({ id, label, icon: Icon, value, placeholder, onClick }: { id: string; label: string; icon: LucideIcon; value: string; placeholder?: string; onClick: () => void }) {
+  return (
+    <div className="space-y-1.5">
+      <span id={`${id}-label`} className="block text-sm font-medium text-text">{label}</span>
+      <button
+        id={id}
+        type="button"
+        onClick={onClick}
+        aria-labelledby={`${id}-label ${id}`}
+        className="flex h-12 w-full items-center gap-3 rounded-xl border border-border bg-surface px-3.5 text-left text-[16px] shadow-card hover:border-border-strong focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none"
+      >
+        <Icon className="size-5 shrink-0 text-muted" />
+        <span className={cn("min-w-0 flex-1 truncate", value ? "text-text" : "text-subtle")}>{value || placeholder}</span>
+        <ChevronRight className="size-5 shrink-0 text-subtle" />
+      </button>
+    </div>
+  );
+}
+
+function ChoiceRow({ name, value, checked, icon: Icon, title, sub, onChoose }: { name: string; value: string; checked: boolean; icon: LucideIcon; title: ReactNode; sub?: ReactNode; onChoose: () => void }) {
+  return (
+    <label
+      className={cn(
+        "flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border bg-surface px-3.5 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+        checked ? "border-brand ring-1 ring-brand" : "border-border hover:border-border-strong",
+      )}
+    >
+      {/* Not named for submission: the chosen value goes into the form's hidden inputs. */}
+      <input type="radio" name={`ui-${name}`} value={value} checked={checked} onChange={onChoose} onClick={() => checked && onChoose()} className="sr-only" />
+      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", checked ? "bg-brand-soft text-brand" : "bg-surface-2 text-muted")}>
+        <Icon className="size-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-semibold">{title}</span>
+        {sub ? <span className="mt-0.5 block text-sm text-muted">{sub}</span> : null}
+      </span>
+      {checked ? <Check className="size-5 shrink-0 text-brand" /> : null}
+    </label>
   );
 }

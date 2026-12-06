@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
-import { approveRevision, regenerate } from "@/server/services/documents";
+import { approveRevision, prepareExportRevision, regenerate, type ExportToggles } from "@/server/services/documents";
 import { createShareLink, revokeShareLink } from "@/server/services/sharing";
 import { env } from "@/server/env";
 
@@ -56,5 +56,15 @@ export async function revokeShareLinkAction(docId: string, linkId: string): Prom
     await revokeShareLink(ctx, linkId);
     reval(docId);
     return null;
+  });
+}
+
+/** Export screen: returns the revision to download; creates a new draft revision when the toggles changed. */
+export async function prepareExportAction(docId: string, revisionId: string, toggles: ExportToggles): Promise<ActionResult<{ revisionId: string; revision: number; status: string; created: boolean }>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const r = await prepareExportRevision(ctx, docId, revisionId, toggles);
+    if (r.created) reval(docId);
+    return r;
   });
 }

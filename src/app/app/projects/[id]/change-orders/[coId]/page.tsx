@@ -1,6 +1,4 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { changeOrdersEnabled, getChangeOrder, listBaseScopeItems, listProjectPhotosForLinking } from "@/server/services/change-orders";
@@ -64,9 +62,6 @@ export default async function ChangeOrderPage({ params }: { params: Promise<{ id
 
   return (
     <div className="space-y-4">
-      <Link href={`/app/projects/${id}/change-orders`} className="-ml-1 inline-flex h-11 items-center gap-1 rounded-lg pr-2 text-sm text-muted hover:text-text">
-        <ChevronLeft className="size-4" /> All change orders
-      </Link>
       {!changeOrdersEnabled(ctx) ? <ChangeOrdersUpgradeCard planName={planFor(ctx.plan).name} /> : null}
       <ChangeOrderEditor
         co={{ id: co.id, number: co.number, title: co.title, reason: co.reason, reasonDetail: co.reasonDetail, description: co.description, scheduleImpactDays: co.scheduleImpactDays, status: co.status }}

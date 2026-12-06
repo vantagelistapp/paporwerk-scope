@@ -1,76 +1,123 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Building2, ChevronRight, FileText, FolderKanban, Mic, Palette, Plus, X } from "lucide-react";
-import { Card, CardBody, CardHeader, LinkButton, Section } from "@/components/ui";
+import { AlertTriangle, Bell, Building2, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, UsersRound, X } from "lucide-react";
+import { Card, CardBody, CardHeader, LinkButton } from "@/components/ui";
 import { requireSession } from "@/server/auth/session";
-import { listProjects, recentDocuments, reviewQueue } from "@/server/services/projects";
+import { canEdit } from "@/server/context";
+import { homeStats, latestCoverPhoto, listProjects, reviewQueue } from "@/server/services/projects";
+import { photoUrls } from "@/server/services/photos";
 import { brandingGaps } from "@/server/services/organization";
 import { usageThisMonth } from "@/server/ai/metering";
 import { planFor } from "@/lib/plans";
-import { DOCUMENT_KIND_META, type DocumentKind } from "@/lib/contracts/domain";
 import { modeLabel, relativeTime } from "@/components/projects/format";
 import { UsageMeter } from "@/components/settings/usage-meter";
+import { HomeHeader } from "@/components/home/home-header";
+import { HomeRow } from "@/components/home/home-row";
+import { Greeting } from "@/components/home/greeting";
+import { SyncRow } from "@/components/home/sync-row";
 
 export const metadata = { title: "Home" };
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const s = await requireSession();
   const { ctx, org } = s;
   const welcome = (await searchParams).welcome === "1";
-  const [recent, review, docs, usage] = await Promise.all([
-    listProjects(ctx, { status: "active", limit: 4 }),
+  const [stats, review, cover, recent, usage] = await Promise.all([
+    homeStats(ctx),
     reviewQueue(ctx),
-    recentDocuments(ctx, 5),
+    latestCoverPhoto(ctx),
+    listProjects(ctx, { status: "active", limit: 4 }),
     usageThisMonth(ctx.orgId),
   ]);
   const plan = planFor(ctx.plan);
   const gaps = brandingGaps(org);
   const showOnboarding = welcome || gaps.length > 0;
   const first = s.user.name.trim().split(/\s+/)[0] || "there";
+  const coverUrl = cover ? photoUrls(cover.photo).display : null;
+  const editable = canEdit(ctx);
+
+  const reviewHref = review.projects.length === 1 ? `/app/projects/${review.projects[0].projectId}/scope` : "#needs-review";
+  const clientsMeta = [stats.customers && plural(stats.customers, "client"), stats.properties && plural(stats.properties, "site")].filter(Boolean).join(" · ") || undefined;
 
   return (
-    <div className="space-y-8">
-      <header>
-        <p className="text-[15px] text-muted">{org.name}</p>
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{welcome ? `Welcome, ${first}` : `Hello, ${first}`}</h1>
-      </header>
+    <div className="lg:grid lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:gap-10">
+      <div className="space-y-5">
+        <HomeHeader />
 
-      {/* Primary action */}
-      <Link href="/app/capture" className="group flex items-center gap-4 rounded-3xl bg-accent p-5 text-white shadow-pop transition active:scale-[0.99] sm:p-6">
-        <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white/15"><Mic className="size-7" strokeWidth={2.4} /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-xl font-semibold">Capture</span>
-          <span className="block text-[15px] text-white/85">Walk the job — talk, snap photos, measure.</span>
-        </span>
-        <ArrowRight className="size-6 shrink-0 transition-transform group-hover:translate-x-0.5" />
-      </Link>
+        <header>
+          {welcome ? (
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight">Welcome, {first}.</h1>
+          ) : (
+            <Greeting className="text-[28px] font-bold leading-tight tracking-tight" />
+          )}
+          <p className="mt-0.5 text-[16px] text-muted">Ready to document some work?</p>
+        </header>
 
-      {showOnboarding && (
-        <Card className="border-brand/30">
-          <CardBody className="flex gap-4">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"><Palette className="size-5" /></span>
-            <div className="min-w-0 flex-1">
-              <h2 className="font-semibold">{welcome ? "Set up your company profile" : "Finish your company profile"}</h2>
-              <p className="mt-0.5 text-sm text-muted">
-                Your logo, contact details and address appear on every report you send.
-                {gaps.length > 0 && <> Still missing: {gaps.join(", ")}.</>}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <LinkButton href="/app/more/company" size="md">Set up company</LinkButton>
-                {welcome && <LinkButton href="/app/projects/new" variant="secondary"><Plus className="size-4" /> Start first project</LinkButton>}
-              </div>
+        {/* Hero: the user's own latest cover photo, or the blueprint backdrop. Never stock imagery. */}
+        <div className="relative overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
+          {coverUrl ? (
+            <div className="relative h-40 sm:h-48">
+              {/* eslint-disable-next-line @next/next/no-img-element -- signed private media URL */}
+              <img src={coverUrl} alt={`Cover photo of ${cover!.projectName}`} className="absolute inset-0 size-full object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-bg/10 to-transparent" />
             </div>
-            {welcome && gaps.length === 0 && (
-              <Link href="/app" aria-label="Dismiss" className="-mt-2 -mr-2 flex size-11 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-2"><X className="size-5" /></Link>
+          ) : (
+            <div className="hero-backdrop h-40 sm:h-48" aria-hidden />
+          )}
+          <div className="relative -mt-16 p-3">
+            {editable ? (
+              <Link href="/app/projects/new?mode=walkthrough" className="flex h-14 w-full items-center gap-3 rounded-xl bg-brand bg-cta px-4 text-brand-fg shadow-glow transition hover:brightness-110 active:scale-[0.99]">
+                <Camera className="size-6" strokeWidth={2.2} />
+                <span className="flex-1 text-[18px] font-semibold">New Site Walk</span>
+                <ChevronRight className="size-6" />
+              </Link>
+            ) : (
+              <p className="rounded-xl border border-border bg-surface/90 px-4 py-3 text-sm text-muted">You have view-only access. Ask an admin for member access to start site walks.</p>
             )}
-          </CardBody>
-        </Card>
-      )}
+          </div>
+        </div>
 
-      {review.total > 0 && (
-        <Section title="Needs your review">
-          <Card className="border-warning/40">
+        <nav aria-label="Workspace" className="space-y-2.5">
+          <HomeRow href="/app/projects" icon={<Folder />} label="Projects" meta={`${stats.activeProjects.toLocaleString("en-US")} active`} />
+          {stats.needsReview > 0 ? (
+            <HomeRow href={reviewHref} icon={<ListChecks />} label="Scope Items" meta={`${stats.needsReview.toLocaleString("en-US")} need review`} metaClassName="font-medium text-warning" />
+          ) : (
+            <HomeRow href="/app/projects" icon={<ListChecks />} label="Scope Items" meta={plural(stats.scopeItems, "item")} />
+          )}
+          <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />
+          <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />
+          <SyncRow />
+        </nav>
+      </div>
+
+      <div className="mt-8 space-y-5 lg:mt-0">
+        {showOnboarding && (
+          <Card className="border-brand/30">
+            <CardBody className="flex gap-4">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"><Palette className="size-5" /></span>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-semibold">{welcome ? "Set up your company profile" : "Finish your company profile"}</h2>
+                <p className="mt-0.5 text-sm text-muted">
+                  Your logo, contact details and address appear on every report you send.
+                  {gaps.length > 0 && <> Still missing: {gaps.join(", ")}.</>}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <LinkButton href="/app/more/company" size="md">Set up company</LinkButton>
+                  {welcome && <LinkButton href="/app/projects/new" variant="secondary"><Plus className="size-4" /> Start first project</LinkButton>}
+                </div>
+              </div>
+              {welcome && gaps.length === 0 && (
+                <Link href="/app" aria-label="Dismiss" className="-mt-2 -mr-2 flex size-11 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-2"><X className="size-5" /></Link>
+              )}
+            </CardBody>
+          </Card>
+        )}
+
+        {review.total > 0 && (
+          <Card id="needs-review" className="scroll-mt-4 border-warning/40">
             <CardBody className="pb-2">
-              <p className="flex items-center gap-2 text-[15px] font-medium text-warning">
+              <p className="flex items-center gap-2 text-[15px] font-semibold text-warning">
                 <AlertTriangle className="size-5" /> {review.total} scope {review.total === 1 ? "item needs" : "items need"} review
               </p>
               <p className="mt-0.5 text-sm text-muted">Missing or approximate quantities and anything the system wasn&apos;t sure about.</p>
@@ -87,65 +134,40 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               ))}
             </ul>
           </Card>
-        </Section>
-      )}
-
-      <Section title="Continue where you left off" action={<Link href="/app/projects" className="text-sm font-medium text-brand">All projects</Link>}>
-        {recent.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border-strong px-6 py-10 text-center">
-            <FolderKanban className="mx-auto mb-2 size-8 text-subtle" />
-            <p className="text-[15px] font-medium">No active projects</p>
-            <p className="mt-1 text-sm text-muted">Start one for a quick scope, a walkthrough, a condition report or a punch list.</p>
-            <LinkButton href="/app/projects/new" className="mt-4" size="lg"><Plus className="size-5" /> New project</LinkButton>
-          </div>
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {recent.map((r) => (
-              <li key={r.project.id}>
-                <Link href={`/app/projects/${r.project.id}`} className="block h-full rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-border-strong">
-                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
-                    <span>{modeLabel(r.project.mode)}</span><span>{relativeTime(r.project.updatedAt)}</span>
-                  </div>
-                  <div className="mt-1 truncate text-[16px] font-semibold">{r.project.name}</div>
-                  {(r.propertyAddress || r.propertyName) && (
-                    <div className="mt-0.5 flex items-center gap-1.5 truncate text-sm text-muted"><Building2 className="size-3.5 shrink-0" />{r.propertyAddress || r.propertyName}</div>
-                  )}
-                  <div className="mt-2 text-sm text-muted">{r.itemCount} scope items · {r.photoCount} photos</div>
-                </Link>
-              </li>
-            ))}
-          </ul>
         )}
-      </Section>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader title="Recent documents" action={<Link href="/app/documents" className="text-sm font-medium text-brand">All</Link>} />
-          {docs.length === 0 ? (
-            <CardBody className="text-sm text-muted">Documents you generate — scopes of work, condition reports, punch lists — will appear here.</CardBody>
-          ) : (
+        {recent.length > 0 && (
+          <Card>
+            <CardHeader title="Continue where you left off" action={<Link href="/app/projects" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">All</Link>} />
             <ul className="mt-2 divide-y divide-border border-t border-border">
-              {docs.map((d) => (
-                <li key={d.id}>
-                  <Link href={`/app/documents/${d.id}`} className="flex min-h-14 items-center gap-3 px-4 py-2 hover:bg-surface-2/60 sm:px-5">
-                    <FileText className="size-5 shrink-0 text-muted" />
+              {recent.map((r) => (
+                <li key={r.project.id}>
+                  <Link href={`/app/projects/${r.project.id}`} className="flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-surface-2/60 sm:px-5">
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px]">{d.title}</span>
-                      <span className="block truncate text-xs text-muted">{d.number} · {DOCUMENT_KIND_META[d.kind as DocumentKind]?.label ?? d.kind} · {d.projectName}</span>
+                      <span className="block truncate text-[15px] font-medium">{r.project.name}</span>
+                      <span className="flex items-center gap-1.5 truncate text-xs text-muted">
+                        {(r.propertyAddress || r.propertyName) && <><Building2 className="size-3.5 shrink-0" />{r.propertyAddress || r.propertyName} · </>}
+                        {modeLabel(r.project.mode)} · {r.itemCount} items
+                      </span>
                     </span>
-                    <span className="shrink-0 text-xs text-subtle">{relativeTime(d.updatedAt)}</span>
+                    <span className="shrink-0 text-xs text-subtle">{relativeTime(r.project.updatedAt)}</span>
                   </Link>
                 </li>
               ))}
             </ul>
-          )}
-        </Card>
+          </Card>
+        )}
+
         <Card>
-          <CardHeader title="Processing this month" action={<Link href="/app/more/plan" className="text-sm font-medium text-brand">Plan</Link>} />
+          <CardHeader title="Processing this month" action={<Link href="/app/more/plan" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">Plan</Link>} />
           <CardBody>
             <UsageMeter used={usage.ops} limit={plan.aiOpsMonthly} planName={plan.name} />
           </CardBody>
         </Card>
+
+        <Link href="/app/activity" className="hidden min-h-11 items-center gap-2 text-sm font-medium text-muted hover:text-text lg:inline-flex">
+          <Bell className="size-4" /> Recent activity across projects
+        </Link>
       </div>
     </div>
   );

@@ -83,9 +83,9 @@ export function CaptureFeed({ projectId, entries, queued, canEdit, serverTranscr
   if (!entries.length && !queued.length) {
     return (
       <div className="rounded-2xl border border-dashed border-border-strong px-5 py-10 text-center">
-        <Mic className="mx-auto mb-2 size-7 text-subtle" />
+        <Mic className="mx-auto mb-2 size-7 text-brand" />
         <p className="font-medium">Nothing captured yet</p>
-        <p className="mx-auto mt-1 max-w-xs text-sm text-muted">Pick the area you’re in, then hold the button and describe what you see and what needs to be done.</p>
+        <p className="mx-auto mt-1 max-w-xs text-sm text-muted">Pick the area you’re in, then tap Dictate Work and describe what you see and what needs to be done.</p>
       </div>
     );
   }

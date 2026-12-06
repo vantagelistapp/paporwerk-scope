@@ -5,20 +5,20 @@
 /* PAPORWERK Scope design tokens. Light is default; .dark on <html> switches. */
 :root {
   /* Light theme (secondary). */
-  --bg: #f3f6f8;
+  --bg: #f2f5f7;
   --surface: #ffffff;
   --surface-2: #eef2f5;
   --surface-3: #e2e8ed;
   --border: #d5dde3;
   --border-strong: #b9c5ce;
-  --text: #0e1418;
+  --text: #0b141a;
   --muted: #55636d;
   --subtle: #84929c;
-  --brand: #0b9fb4;
+  --brand: #00a3b0;
   --brand-hover: #0a8ea1;
   --brand-fg: #ffffff;
   --brand-soft: #dcf5f9;
-  --accent: #0b9fb4;
+  --accent: #00a3b0;
   --accent-soft: #dcf5f9;
   --success: #1f8a52;
   --success-soft: #def3e7;
@@ -28,7 +28,7 @@
   --danger-soft: #fde8e6;
   --info: #2160b8;
   --info-soft: #e4eefb;
-  --ring: #0b9fb4;
+  --ring: #00a3b0;
   --shadow: 0 1px 2px rgb(14 20 24 / 0.06), 0 1px 1px rgb(14 20 24 / 0.04);
   --shadow-lg: 0 12px 32px -12px rgb(14 20 24 / 0.3);
   --glow: 0 0 0 1px rgb(11 159 180 / 0.25), 0 8px 24px -8px rgb(11 159 180 / 0.45);
@@ -36,20 +36,20 @@
 }
 /* Dark theme (default) — PAPORWERK Scope field UI: near-black slate + cyan. */
 .dark {
-  --bg: #090d10;
-  --surface: #11171b;
-  --surface-2: #172026;
-  --surface-3: #1e2930;
-  --border: #243039;
-  --border-strong: #33424d;
-  --text: #eaf1f4;
-  --muted: #9aa8b1;
-  --subtle: #6d7b85;
-  --brand: #22d3e6;
-  --brand-hover: #4ddff0;
-  --brand-fg: #031a1f;
+  --bg: #0b141a;
+  --surface: #13202a;
+  --surface-2: #1a2933;
+  --surface-3: #1e2d36;
+  --border: #263843;
+  --border-strong: #354a57;
+  --text: #f2f5f7;
+  --muted: #a8b3bc;
+  --subtle: #74828c;
+  --brand: #00c8d6;
+  --brand-hover: #2ad8e4;
+  --brand-fg: #021a1e;
   --brand-soft: #0d2a31;
-  --accent: #22d3e6;
+  --accent: #00c8d6;
   --accent-soft: #0d2a31;
   --success: #34d27b;
   --success-soft: #11291c;
@@ -59,10 +59,10 @@
   --danger-soft: #331715;
   --info: #7fb0f0;
   --info-soft: #152234;
-  --ring: #22d3e6;
+  --ring: #00c8d6;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-lg: 0 14px 34px -12px rgb(0 0 0 / 0.75);
-  --glow: 0 0 0 1px rgb(34 211 230 / 0.35), 0 10px 30px -8px rgb(34 211 230 / 0.55);
+  --glow: 0 0 0 1px rgb(0 200 214 / 0.35), 0 10px 30px -8px rgb(0 200 214 / 0.55);
   color-scheme: dark;
 }
 

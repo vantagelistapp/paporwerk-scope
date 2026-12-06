@@ -48,7 +48,7 @@ export default async function ScopePage({ params, searchParams }: { params: Prom
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold">Scope of work</h2>
+        <h2 className="sr-only">Scope of work</h2>
         <p className="text-sm text-muted">
           {items.length} item{items.length === 1 ? "" : "s"}
           {items.some((i) => i.needsReview) ? ` · ${items.filter((i) => i.needsReview).length} need review` : ""}. Quantities are only filled in when you state or enter them.

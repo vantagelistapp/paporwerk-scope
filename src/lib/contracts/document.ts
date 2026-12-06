@@ -52,6 +52,12 @@ export const DocumentOptionsSchema = z.object({
   notes: optStr(8000),
   showTraceRefs: z.boolean().default(false),
   changeOrderId: z.string().uuid().optional().nullable().or(z.literal("")).transform((v) => v || null),
+  /** Show the quantity column for scope items (export screen toggle). */
+  includeQuantities: z.boolean().default(true),
+  /** Add a "Measurements" section listing recorded project measurements (export screen toggle). */
+  includeMeasurements: z.boolean().default(false),
+  /** Use the organization's logo/colour/footer — only effective with plan feature brandedDocuments. */
+  useBranding: z.boolean().default(true),
 });
 export type DocumentOptions = z.output<typeof DocumentOptionsSchema>;
 export type DocumentOptionsInput = z.input<typeof DocumentOptionsSchema>;
@@ -100,7 +106,9 @@ export interface SnapshotBranding {
   brandColor: string; // #RRGGBB
   footer: string | null;
   logoKey: string | null; // only set when branded
-  branded: boolean; // plan feature brandedDocuments
+  branded: boolean; // plan feature brandedDocuments AND options.useBranding
+  /** "Prepared with PAPORWERK Scope" line (plans without branded documents). Absent in older snapshots = !branded. */
+  poweredBy?: boolean;
 }
 
 export interface SnapshotCustomer {
@@ -238,7 +246,7 @@ export type SnapshotBlock =
   | { type: "paragraph"; text: string; tone: "normal" | "muted" | "notice" }
   | { type: "keyValues"; items: { label: string; value: string }[] }
   | { type: "list"; title: string | null; items: string[] }
-  | { type: "scope"; groups: SnapshotScopeGroup[]; showPricing: boolean; showTrace: boolean }
+  | { type: "scope"; groups: SnapshotScopeGroup[]; showPricing: boolean; showTrace: boolean; /** absent in older snapshots = true */ showQuantities?: boolean }
   | { type: "observations"; groups: { label: string; items: SnapshotObservation[] }[] }
   | { type: "punch"; items: SnapshotPunchItem[] }
   | {

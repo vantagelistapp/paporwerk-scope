@@ -3,11 +3,11 @@
  * - Network-first for page navigations, falling back to the precached /offline page.
  * - NEVER caches /api/* or any authenticated HTML (only the static /offline page is stored).
  */
-const VERSION = "scope-v1";
+const VERSION = "scope-v2";
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_CACHE = `${VERSION}-offline`;
 const OFFLINE_URL = "/offline";
-const ICONS = ["/icon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/apple-touch-icon.png", "/manifest.webmanifest"];
+const ICONS = ["/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/apple-touch-icon.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -46,7 +46,7 @@ async function trim(cache) {
 }
 
 function isStaticAsset(url) {
-  return url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/") || url.pathname === "/icon.svg" || url.pathname === "/manifest.webmanifest";
+  return url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/") || url.pathname === "/manifest.webmanifest";
 }
 
 self.addEventListener("fetch", (event) => {

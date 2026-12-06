@@ -4,10 +4,14 @@ import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import { AppError } from "@/server/errors";
-import { createCustomer, createProject, createProperty, projectLimitStatus } from "@/server/services/projects";
+import { createCustomer, createProject, createProperty, projectLimitStatus, setProjectCoverPhoto } from "@/server/services/projects";
 import type { ProjectMode } from "@/lib/contracts/domain";
 
-export type CreateProjectResult = ActionResult<void> | { ok: false; error: string; limit: true };
+/**
+ * Without a cover photo the action redirects. With `hasCover=1` it returns the new project id and
+ * destination so the client can upload the cover photo first, then navigate.
+ */
+export type CreateProjectResult = ActionResult<{ projectId: string; dest: string } | undefined> | { ok: false; error: string; limit: true };
 
 const DEST: Record<ProjectMode, string> = {
   quick_scope: "capture", walkthrough: "capture", condition_report: "capture", project_documentation: "capture",
@@ -21,6 +25,7 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
     return typeof v === "string" ? v.trim() : "";
   };
   let dest: string;
+  let projectId: string;
   try {
     // Check the plan limit before creating any property/customer so nothing is left half-created.
     const lim = await projectLimitStatus(ctx);
@@ -43,7 +48,8 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
       propertyId = p.id;
     } else if (propertyChoice) propertyId = propertyChoice;
 
-    const project = await createProject(ctx, { name: s("name"), mode: s("mode") as ProjectMode, propertyId, customerId, description: s("description") });
+    const project = await createProject(ctx, { name: s("name"), mode: s("mode") as ProjectMode, propertyId, customerId, description: s("description"), notes: s("notes") });
+    projectId = project.id;
     dest = `/app/projects/${project.id}/${DEST[project.mode as ProjectMode] ?? "capture"}`;
   } catch (e) {
     if (e instanceof AppError && e.code === "limit") return { ok: false, error: e.message, limit: true };
@@ -51,5 +57,19 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
   }
   revalidatePath("/app/projects");
   revalidatePath("/app");
+  if (s("hasCover") === "1") return { ok: true, data: { projectId, dest } };
   redirect(dest);
+}
+
+/** Attach an uploaded photo (already in this project) as the project's cover. */
+export async function setProjectCoverAction(projectId: string, photoId: string): Promise<ActionResult<void>> {
+  const ctx = await requireCtx();
+  const r = await toResult(async () => {
+    await setProjectCoverPhoto(ctx, projectId, photoId);
+  });
+  if (r.ok) {
+    revalidatePath("/app/projects");
+    revalidatePath(`/app/projects/${projectId}`, "layout");
+  }
+  return r;
 }

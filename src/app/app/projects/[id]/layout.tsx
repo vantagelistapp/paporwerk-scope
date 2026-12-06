@@ -1,8 +1,13 @@
 import Link from "next/link";
-import { Building2, ChevronLeft, MapPin, User } from "lucide-react";
+import { Building2, MapPin, User } from "lucide-react";
 import { Badge } from "@/components/ui";
-import { ProjectTabs } from "@/components/projects/project-tabs";
+import { canEdit } from "@/server/context";
+import { listCustomers, listProperties } from "@/server/services/projects";
+import { ProjectChrome } from "@/components/projects/project-chrome";
 import { ProjectStatusBadge } from "@/components/projects/status-badge";
+import { AreaManager } from "@/components/projects/area-manager";
+import { WalkthroughList } from "@/components/projects/walkthrough-list";
+import { EditProjectButton } from "@/components/projects/edit-project-sheet";
 import { formatAddress, modeLabel } from "@/components/projects/format";
 import { loadProject } from "./_data";
 
@@ -12,40 +17,75 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: project.name };
 }
 
+const ORGANIZE_LABELS: Record<string, string> = { area: "Area / room", trade: "Trade", sequence: "Work sequence" };
+
 export default async function ProjectLayout({ children, params }: { children: React.ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { project, property, customer } = await loadProject(id);
+  const { ctx, project, property, customer, areas, walkthroughs } = await loadProject(id);
+  const editable = canEdit(ctx);
+  const [props, custs] = editable ? await Promise.all([listProperties(ctx), listCustomers(ctx)]) : [[], []];
   const address = formatAddress(property);
+
+  const overview = (
+    <div className="space-y-4 text-[15px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-xs tracking-wide text-muted">{project.referenceNumber}</span>
+        <Badge tone="accent">{modeLabel(project.mode)}</Badge>
+        <ProjectStatusBadge status={project.status} />
+      </div>
+      <dl className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="flex items-start gap-3 px-4 py-3">
+          {address ? <MapPin className="mt-0.5 size-5 shrink-0 text-muted" /> : <Building2 className="mt-0.5 size-5 shrink-0 text-muted" />}
+          <div className="min-w-0 flex-1">
+            <dt className="text-xs text-muted">Property</dt>
+            <dd className="truncate">
+              {property ? (
+                <Link href={`/app/properties/${property.id}`} className="hover:text-brand">
+                  {address ? `${property.name !== property.addressLine1 ? `${property.name} · ` : ""}${address}` : property.name}
+                </Link>
+              ) : <span className="text-muted">No property</span>}
+            </dd>
+          </div>
+        </div>
+        <div className="flex items-start gap-3 px-4 py-3">
+          <User className="mt-0.5 size-5 shrink-0 text-muted" />
+          <div className="min-w-0 flex-1">
+            <dt className="text-xs text-muted">Customer</dt>
+            <dd className="truncate">{customer ? (customer.company ? `${customer.name} · ${customer.company}` : customer.name) : <span className="text-muted">No customer</span>}</dd>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3 px-4 py-3 text-sm">
+          <div><dt className="text-xs text-muted">Organized by</dt><dd>{ORGANIZE_LABELS[project.organizeBy] ?? project.organizeBy}</dd></div>
+          <div><dt className="text-xs text-muted">Created</dt><dd>{project.createdAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</dd></div>
+        </div>
+      </dl>
+      {project.description && <p className="whitespace-pre-line text-text">{project.description}</p>}
+      {editable && (
+        <EditProjectButton
+          project={{ id: project.id, name: project.name, description: project.description, status: project.status, organizeBy: project.organizeBy, propertyId: project.propertyId, customerId: project.customerId }}
+          properties={props.map((p) => ({ id: p.p.id, name: p.p.name }))}
+          customers={custs.map((c) => ({ id: c.id, name: c.name }))}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div>
-      <header className="mb-3">
-        <Link href="/app/projects" className="-ml-1 mb-2 inline-flex h-9 items-center gap-1 rounded-lg pr-2 text-sm text-muted hover:text-text">
-          <ChevronLeft className="size-4" /> Projects
-        </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs tracking-wide text-muted">{project.referenceNumber}</span>
-          <Badge tone="accent">{modeLabel(project.mode)}</Badge>
-          <ProjectStatusBadge status={project.status} />
-        </div>
-        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-text sm:text-[28px]">{project.name}</h1>
-        {(property || customer) && (
-          <div className="mt-1.5 flex flex-col gap-1 text-[15px] text-muted sm:flex-row sm:flex-wrap sm:gap-x-5">
-            {property && (
-              <Link href={`/app/properties/${property.id}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-text">
-                {address ? <MapPin className="size-4 shrink-0" /> : <Building2 className="size-4 shrink-0" />}
-                <span className="truncate">{address ? `${property.name !== property.addressLine1 ? `${property.name} · ` : ""}${address}` : property.name}</span>
-              </Link>
-            )}
-            {customer && (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <User className="size-4 shrink-0" />
-                <span className="truncate">{customer.company ? `${customer.name} · ${customer.company}` : customer.name}</span>
-              </span>
-            )}
-          </div>
-        )}
-      </header>
-      <ProjectTabs projectId={project.id} />
+      <ProjectChrome
+        projectId={project.id}
+        name={project.name}
+        overview={overview}
+        areas={<AreaManager projectId={project.id} canEdit={editable} areas={areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind }))} />}
+        walkthroughs={
+          <WalkthroughList
+            projectId={project.id}
+            canEdit={editable}
+            walkthroughs={walkthroughs.map((w) => ({ id: w.id, title: w.title, status: w.status, startedAt: w.startedAt, completedAt: w.completedAt }))}
+          />
+        }
+        counts={{ areas: areas.length, walkthroughs: walkthroughs.length }}
+      />
       {children}
     </div>
   );

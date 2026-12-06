@@ -57,5 +57,14 @@ console.log("EXPORT", ex.status(), ex.headers()["content-type"], (await ex.body(
 const csvLink = await page.locator('a[href*="/csv"]').first().getAttribute("href");
 const csv = await page.request.get(csvLink);
 console.log("CSV", csv.status(), (await csv.text()).split("\n").slice(0, 3).join(" | "));
+const docxLink = await page.locator('a[href*="/docx"]').first().getAttribute("href");
+const docx = await page.request.get(docxLink);
+console.log("DOCX", docx.status(), (await docx.body()).subarray(0, 2).toString());
+// export screen (format rows + toggles)
+await page.goto(docUrl.split("?")[0] + "/export");
+await page.waitForTimeout(800);
+await page.screenshot({ path: "/tmp/shots/13-export.png", fullPage: true });
+await page.getByRole("radio", { name: /Export as DOCX/ }).click();
+console.log("EXPORT SCREEN", await page.getByRole("switch").count(), "toggles");
 console.log(errors.join("\n") || "no errors");
 await browser.close();

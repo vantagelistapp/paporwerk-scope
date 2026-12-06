@@ -235,7 +235,7 @@ function LabelRow({ label, picker }: { label: string; picker: ReactNode }) {
   return <span className="flex items-center justify-between gap-2">{label}{picker}</span>;
 }
 
-function PhrasePicker({ kind, phrases, current, disabled, onPick, onSave }: {
+export function PhrasePicker({ kind, phrases, current, disabled, onPick, onSave }: {
   kind: PhraseKind; phrases: ClientPhrase[]; current: string; disabled: boolean; onPick: (p: ClientPhrase) => void; onSave: (text: string) => void;
 }) {
   const [open, setOpen] = useState(false);

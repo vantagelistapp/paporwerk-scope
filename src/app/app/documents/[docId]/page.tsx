@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Download, FileSpreadsheet, Printer } from "lucide-react";
-import { Card, CardBody, CardHeader, LinkButton, PageHeader, cn } from "@/components/ui";
+import { ChevronDown, Download, FileSpreadsheet, FileText, History, Info, MessageSquareText, Printer, Share2, Upload } from "lucide-react";
+import { LinkButton, cn } from "@/components/ui";
 import { DocumentView } from "@/components/documents/document-view";
 import { RevisionStatusBadge } from "@/components/documents/document-list";
 import { RevisionActions } from "@/components/documents/revision-actions";
 import { ShareManager } from "@/components/documents/share-manager";
-import { fmtDateTime } from "@/components/documents/format";
+import { PdfPager } from "@/components/documents/pdf-pager";
+import { ScreenBar } from "@/components/documents/screen-bar";
+import { fmtDate, fmtDateTime } from "@/components/documents/format";
 import { requireCtx } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
@@ -14,6 +16,7 @@ import { approvalWarnings, getDocument, getRevision, signSnapshotMedia } from "@
 import { listAcknowledgments, listShareLinks } from "@/server/services/sharing";
 import { planFor } from "@/lib/plans";
 import { ACK_RESPONSE_LABELS, type AckResponse } from "@/lib/contracts/document";
+import { DOCUMENT_KIND_META, type DocumentKind } from "@/lib/contracts/domain";
 import { approveRevisionAction, createShareLinkAction, regenerateAction, revokeShareLinkAction } from "./actions";
 
 export async function generateMetadata({ params }: { params: Promise<{ docId: string }> }) {
@@ -23,9 +26,40 @@ export async function generateMetadata({ params }: { params: Promise<{ docId: st
     const { document } = await getDocument(ctx, docId);
     return { title: `${document.number} · ${document.title}` };
   } catch {
-    return { title: "Document" };
+    return { title: "Report" };
   }
 }
+
+function Panel({ icon, title, description, children, className }: { icon: React.ReactNode; title: string; description?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={cn("rounded-2xl border border-border bg-surface p-4 sm:p-5", className)}>
+      <div className="mb-3 flex items-start gap-3">
+        <span className="mt-0.5 text-muted [&>svg]:size-5">{icon}</span>
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold text-text">{title}</h2>
+          {description ? <p className="mt-0.5 text-sm text-muted">{description}</p> : null}
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Fold({ icon, title, meta, children, open }: { icon: React.ReactNode; title: string; meta?: string; children: React.ReactNode; open?: boolean }) {
+  return (
+    <details className="group rounded-2xl border border-border bg-surface" open={open}>
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
+        <span className="text-muted [&>svg]:size-5">{icon}</span>
+        <span className="flex-1 text-[15px] font-semibold">{title}</span>
+        {meta ? <span className="text-sm text-muted">{meta}</span> : null}
+        <ChevronDown className="size-5 text-subtle transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-border px-4 py-4 sm:px-5">{children}</div>
+    </details>
+  );
+}
+
+const chip = "inline-flex h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3.5 text-sm font-medium hover:bg-surface-2";
 
 export default async function DocumentPage({ params, searchParams }: { params: Promise<{ docId: string }>; searchParams: Promise<{ rev?: string }> }) {
   const { docId } = await params;
@@ -50,146 +84,182 @@ export default async function DocumentPage({ params, searchParams }: { params: P
   const plan = planFor(ctx.plan);
   const warnings = approvalWarnings(snapshot);
   const shareBlocked = !plan.features.documentSharing
-    ? `Customer share links are available on the Pro and Business plans (you're on ${plan.name}). You can still download and send the PDF yourself.`
+    ? `Customer share links are available on the Pro and Business plans (you're on ${plan.name}). You can still export the PDF and send it yourself.`
     : revision.status !== "approved"
       ? "Approve this revision to share it. Only approved revisions can be shared."
       : null;
+  const kindLabel = DOCUMENT_KIND_META[document.kind as DocumentKind]?.label ?? "Report";
+  const omitted = snapshot.review.unconfirmedAiDescriptionsOmitted;
 
   return (
     <div>
-      <PageHeader
-        back={{ href: `/app/projects/${project.id}/documents`, label: project.name }}
-        title={document.title}
-        subtitle={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-sm">{revision.revisionCode}</span>
-            <RevisionStatusBadge status={revision.status} />
-            {!isLatest ? <span className="text-sm">· viewing an earlier revision</span> : null}
-          </span>
+      <ScreenBar
+        back={`/app/projects/${project.id}/documents`}
+        backLabel={`Back to ${project.name} reports`}
+        title={kindLabel}
+        right={
+          <Link href={`/app/documents/${docId}/export?rev=${revision.revision}`} aria-label="Export" className="-mr-2 flex size-11 items-center justify-center rounded-full text-text hover:bg-surface-2">
+            <Upload className="size-5" />
+          </Link>
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <div className="min-w-0 space-y-4">
-          <div className="flex flex-wrap gap-2">
-            <a href={`/api/documents/${revision.id}/pdf`} className="inline-flex h-11 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-[15px] font-medium shadow-card hover:bg-surface-2">
-              <Download className="size-4" /> PDF
-            </a>
-            <LinkButton variant="secondary" href={`/app/documents/${docId}/print?rev=${revision.revision}`}>
-              <Printer className="size-4" /> Print
-            </LinkButton>
-            <a href={`/api/documents/${revision.id}/csv`} className="inline-flex h-11 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-[15px] font-medium shadow-card hover:bg-surface-2">
-              <FileSpreadsheet className="size-4" /> CSV
-            </a>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-text">{document.title}</h2>
+            <span className="font-mono text-xs text-muted">{revision.revisionCode}</span>
+            <RevisionStatusBadge status={revision.status} />
           </div>
-          {editor ? (
-            <RevisionActions
-              docId={docId}
-              revisionId={revision.id}
-              canApprove={isLatest && revision.status === "draft"}
-              canRegenerate={true}
-              warnings={revision.status === "draft" ? warnings : []}
-              needsReviewCount={snapshot.review.itemsNeedingReview}
-              approveAction={approveRevisionAction}
-              regenerateAction={regenerateAction}
-            />
-          ) : null}
-          {snapshot.review.unconfirmedAiDescriptionsOmitted > 0 && revision.status === "draft" ? (
-            <p className="text-sm text-muted">
-              {snapshot.review.unconfirmedAiDescriptionsOmitted} AI photo description{snapshot.review.unconfirmedAiDescriptionsOmitted === 1 ? " was" : "s were"} left out because {snapshot.review.unconfirmedAiDescriptionsOmitted === 1 ? "it hasn't" : "they haven't"} been confirmed.
+          {!isLatest ? (
+            <p className="flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-muted">
+              <Info className="size-4 shrink-0" /> Viewing an earlier revision.{" "}
+              <Link href={`/app/documents/${docId}`} className="font-medium text-brand">
+                Go to Rev {latest?.revision}
+              </Link>
             </p>
           ) : null}
-          <DocumentView snapshot={snapshot} status={revision.status} snapshotSha256={revision.snapshotSha256} media={media} />
+
+          <PdfPager
+            key={`${revision.id}:${revision.pdfSha256 ?? ""}`}
+            src={`/api/documents/${revision.id}/pdf?inline=1`}
+            title={`${document.title}, ${revision.revisionCode}`}
+            fallback={<DocumentView snapshot={snapshot} status={revision.status} snapshotSha256={revision.snapshotSha256} media={media} />}
+          />
+
+          <LinkButton href={`/app/documents/${docId}/export?rev=${revision.revision}`} size="xl" className="w-full rounded-2xl">
+            <Upload className="size-5" /> Export
+          </LinkButton>
+          <div className="flex flex-wrap justify-center gap-2">
+            <a href={`/api/documents/${revision.id}/pdf`} className={chip}>
+              <Download className="size-4 text-muted" /> PDF
+            </a>
+            <a href={`/api/documents/${revision.id}/docx`} className={chip}>
+              <FileText className="size-4 text-muted" /> DOCX
+            </a>
+            <a href={`/api/documents/${revision.id}/csv`} className={chip}>
+              <FileSpreadsheet className="size-4 text-muted" /> CSV
+            </a>
+            <Link href={`/app/documents/${docId}/print?rev=${revision.revision}`} className={chip}>
+              <Printer className="size-4 text-muted" /> Print
+            </Link>
+          </div>
+          {revision.status === "draft" ? (
+            <p className="text-center text-xs text-muted">Draft exports carry a DRAFT watermark. Approve the revision before sending it to a customer.</p>
+          ) : null}
         </div>
 
-        <aside className="space-y-4">
-          <Card>
-            <CardHeader title="Revisions" description="Approved revisions are frozen. Regenerating creates a new revision." />
-            <CardBody>
-              <ol className="space-y-1">
-                {revisions.map((r) => (
-                  <li key={r.id}>
-                    <Link
-                      href={`/app/documents/${docId}?rev=${r.revision}`}
-                      className={cn("block rounded-xl px-3 py-2.5 hover:bg-surface-2", r.id === revision.id && "bg-brand-soft hover:bg-brand-soft")}
-                      aria-current={r.id === revision.id ? "page" : undefined}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-[15px] font-medium">Rev {r.revision}</span>
-                        <RevisionStatusBadge status={r.status} />
-                      </span>
-                      {r.changeSummary ? <span className="mt-0.5 block text-sm text-text">{r.changeSummary}</span> : null}
-                      <span className="mt-0.5 block text-xs text-muted">
-                        {fmtDateTime(r.createdAt.toISOString())}
-                        {r.approvedAt ? ` · approved ${fmtDateTime(r.approvedAt.toISOString())}${r.approvedByName ? ` by ${r.approvedByName}` : ""}` : ""}
-                      </span>
-                      <span className="mt-0.5 block font-mono text-[11px] text-subtle" title={`Snapshot SHA-256 ${r.snapshotSha256}${r.pdfSha256 ? `\nPDF SHA-256 ${r.pdfSha256}` : ""}`}>
-                        sha256 {r.snapshotSha256.slice(0, 12)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ol>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Share with customer" description="Read-only link. No sign-in needed. Revocable at any time." />
-            <CardBody>
-              <ShareManager
+        <aside className="space-y-3">
+          {editor ? (
+            <Panel
+              icon={<History />}
+              title={revision.status === "draft" ? "Review & approve" : revision.status === "approved" ? "Approved" : "Superseded"}
+              description={
+                revision.status === "approved"
+                  ? `Frozen${revision.approvedAt ? ` since ${fmtDate(revision.approvedAt.toISOString())}` : ""}. Regenerate to create a new revision from current project data.`
+                  : revision.status === "superseded"
+                    ? "A newer approved revision exists. This one stays frozen as it was."
+                    : "Nothing reaches a customer until you approve. Approving freezes this revision exactly as shown."
+              }
+            >
+              <RevisionActions
                 docId={docId}
                 revisionId={revision.id}
-                revisionCode={revision.revisionCode}
-                shareable={!shareBlocked}
-                blockedReason={shareBlocked}
-                canEdit={editor}
-                links={links.map((l) => ({
-                  id: l.link.id,
-                  revisionCode: l.revisionCode,
-                  state: l.state,
-                  allowAcknowledgment: l.link.allowAcknowledgment,
-                  expiresAt: l.link.expiresAt?.toISOString() ?? null,
-                  viewCount: l.link.viewCount,
-                  lastViewedAt: l.link.lastViewedAt?.toISOString() ?? null,
-                  createdAt: l.link.createdAt.toISOString(),
-                  createdByName: l.createdByName,
-                  ackCount: l.ackCount,
-                }))}
-                createAction={createShareLinkAction}
-                revokeAction={revokeShareLinkAction}
+                canApprove={isLatest && revision.status === "draft"}
+                canRegenerate={true}
+                warnings={revision.status === "draft" ? warnings : []}
+                needsReviewCount={snapshot.review.itemsNeedingReview}
+                approveAction={approveRevisionAction}
+                regenerateAction={regenerateAction}
               />
-            </CardBody>
-          </Card>
+              {omitted > 0 && revision.status === "draft" ? (
+                <p className="mt-3 text-sm text-muted">
+                  {omitted} AI photo description{omitted === 1 ? " was" : "s were"} left out because {omitted === 1 ? "it hasn't" : "they haven't"} been confirmed.
+                </p>
+              ) : null}
+            </Panel>
+          ) : null}
 
-          <Card>
-            <CardHeader title="Acknowledgments" description="Records of customer review. Not contract signatures." />
-            <CardBody>
-              {acks.length ? (
-                <ul className="space-y-3">
-                  {acks.map((a) => (
-                    <li key={a.id} className="rounded-xl border border-border p-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium">{a.signerName}</span>
-                        <span className={cn("text-xs font-medium", a.response === "acknowledged" ? "text-success" : a.response === "declined" ? "text-danger" : "text-info")}>
-                          {ACK_RESPONSE_LABELS[a.response as AckResponse] ?? a.response}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted">
-                        {a.revisionCode} · {fmtDateTime(a.createdAt.toISOString())}
-                        {a.signerEmail ? ` · ${a.signerEmail}` : ""}
-                        {a.ip ? ` · IP ${a.ip}` : ""}
-                      </p>
-                      <blockquote className="mt-2 border-l-2 border-border pl-2.5 text-[13px] text-muted">“{a.statementShown}”</blockquote>
-                      {a.comment ? <p className="mt-2 whitespace-pre-line">{a.comment}</p> : null}
-                      <p className="mt-1 font-mono text-[11px] text-subtle">content sha256 {a.snapshotSha256.slice(0, 12)}</p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted">No responses yet.</p>
-              )}
-            </CardBody>
-          </Card>
+          <Panel icon={<Share2 />} title="Share with customer" description="Read-only link. No sign-in needed. Revocable at any time.">
+            <ShareManager
+              docId={docId}
+              revisionId={revision.id}
+              revisionCode={revision.revisionCode}
+              shareable={!shareBlocked}
+              blockedReason={shareBlocked}
+              canEdit={editor}
+              links={links.map((l) => ({
+                id: l.link.id,
+                revisionCode: l.revisionCode,
+                state: l.state,
+                allowAcknowledgment: l.link.allowAcknowledgment,
+                expiresAt: l.link.expiresAt?.toISOString() ?? null,
+                viewCount: l.link.viewCount,
+                lastViewedAt: l.link.lastViewedAt?.toISOString() ?? null,
+                createdAt: l.link.createdAt.toISOString(),
+                createdByName: l.createdByName,
+                ackCount: l.ackCount,
+              }))}
+              createAction={createShareLinkAction}
+              revokeAction={revokeShareLinkAction}
+            />
+          </Panel>
+
+          <Fold icon={<History />} title="Revision history" meta={`${revisions.length}`} open={revisions.length > 1}>
+            <p className="mb-2 text-sm text-muted">Approved revisions are frozen. Regenerating creates a new revision.</p>
+            <ol className="space-y-1">
+              {revisions.map((r) => (
+                <li key={r.id}>
+                  <Link
+                    href={`/app/documents/${docId}?rev=${r.revision}`}
+                    className={cn("block rounded-xl px-3 py-2.5 hover:bg-surface-2", r.id === revision.id && "bg-brand-soft hover:bg-brand-soft")}
+                    aria-current={r.id === revision.id ? "page" : undefined}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-[15px] font-medium">Rev {r.revision}</span>
+                      <RevisionStatusBadge status={r.status} />
+                    </span>
+                    {r.changeSummary ? <span className="mt-0.5 block text-sm text-text">{r.changeSummary}</span> : null}
+                    <span className="mt-0.5 block text-xs text-muted">
+                      {fmtDateTime(r.createdAt.toISOString())}
+                      {r.approvedAt ? ` · approved ${fmtDateTime(r.approvedAt.toISOString())}${r.approvedByName ? ` by ${r.approvedByName}` : ""}` : ""}
+                    </span>
+                    <span className="mt-0.5 block font-mono text-[11px] text-subtle" title={`Snapshot SHA-256 ${r.snapshotSha256}${r.pdfSha256 ? `\nPDF SHA-256 ${r.pdfSha256}` : ""}`}>
+                      sha256 {r.snapshotSha256.slice(0, 12)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </Fold>
+
+          <Fold icon={<MessageSquareText />} title="Customer responses" meta={acks.length ? `${acks.length}` : "None"} open={acks.length > 0}>
+            <p className="mb-3 text-sm text-muted">Records of customer review. Not contract signatures.</p>
+            {acks.length ? (
+              <ul className="space-y-3">
+                {acks.map((a) => (
+                  <li key={a.id} className="rounded-xl border border-border p-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">{a.signerName}</span>
+                      <span className={cn("text-xs font-medium", a.response === "acknowledged" ? "text-success" : a.response === "declined" ? "text-danger" : "text-info")}>
+                        {ACK_RESPONSE_LABELS[a.response as AckResponse] ?? a.response}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted">
+                      {a.revisionCode} · {fmtDateTime(a.createdAt.toISOString())}
+                      {a.signerEmail ? ` · ${a.signerEmail}` : ""}
+                      {a.ip ? ` · IP ${a.ip}` : ""}
+                    </p>
+                    <blockquote className="mt-2 border-l-2 border-border pl-2.5 text-[13px] text-muted">“{a.statementShown}”</blockquote>
+                    {a.comment ? <p className="mt-2 whitespace-pre-line">{a.comment}</p> : null}
+                    <p className="mt-1 font-mono text-[11px] text-subtle">content sha256 {a.snapshotSha256.slice(0, 12)}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted">No responses yet.</p>
+            )}
+          </Fold>
         </aside>
       </div>
     </div>

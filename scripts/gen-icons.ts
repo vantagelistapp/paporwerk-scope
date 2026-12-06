@@ -1,41 +1,60 @@
 /**
- * Generates PWA / home-screen PNG icons from the LogoMark design (src/components/brand/logo.tsx).
+ * Generates the logo assets, PWA / home-screen icons and favicon from John's logo file
+ * (docs/brand-logo-source.png, the teal folded-paper "P").
  *   tsx scripts/gen-icons.ts
- * Outputs into public/icons/. Re-run after changing the mark or brand color.
+ * Outputs: public/brand/p-mark*.png, public/icons/*.png, public/favicon-32.png, src/app/favicon.ico.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 
-const BG = "#090d10";
-const P = `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7af0fb"/><stop offset=".55" stop-color="#22d3e6"/><stop offset="1" stop-color="#0a8fa3"/></linearGradient></defs><g transform="translate(6.4 6) scale(.68)"><path fill="url(#g)" fill-rule="evenodd" d="M13.2 3h14.3c6.4 0 10.3 4.1 9.2 10-1.1 6-6.3 9.9-12.8 9.9h-6.3L15.2 37H5.4L13.2 3zm7 8.2-1.9 8.6h4.6c2.6 0 4.6-1.6 5.1-4.1.5-2.5-.9-4.5-3.6-4.5h-4.2z"/></g>`;
+const ROOT = process.cwd();
+const SRC = path.join(ROOT, "docs/brand-logo-source.png");
+const clear = { r: 0, g: 0, b: 0, alpha: 0 };
 
-/** rounded: app-icon look for "any" purpose; full-bleed: for maskable + Apple (the OS applies its own mask). */
-const svg = (rounded: boolean) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="${rounded ? 9 : 0}" fill="${BG}"/>${P}</svg>`;
-
-const OUT = path.resolve(process.cwd(), "public");
-const targets: { file: string; size: number; rounded: boolean }[] = [
-  { file: "icons/icon-192.png", size: 192, rounded: true },
-  { file: "icons/icon-512.png", size: 512, rounded: true },
-  // Glyph spans 9..23 of 32 → corners ~31% from center, inside the 40% maskable safe zone.
-  { file: "icons/maskable-512.png", size: 512, rounded: false },
-  { file: "icons/apple-touch-icon.png", size: 180, rounded: false },
-];
+/** Deep Slate → Gunmetal tile, per the brand board. */
+const tile = (size: number, radius: number) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><defs><radialGradient id="g" cx="0.3" cy="0.2" r="1"><stop offset="0" stop-color="#1E2D36"/><stop offset="1" stop-color="#0B141A"/></radialGradient></defs><rect width="${size}" height="${size}" rx="${radius}" fill="url(#g)"/></svg>`,
+  );
 
 async function main() {
-  await mkdir(path.join(OUT, "icons"), { recursive: true });
-  await writeFile(path.join(OUT, "icon.svg"), svg(true) + "\n");
-  for (const t of targets) {
-    const png = await sharp(Buffer.from(svg(t.rounded)), { density: Math.ceil((t.size / 40) * 72) })
-      .resize(t.size, t.size)
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-    await writeFile(path.join(OUT, t.file), png);
-    console.log(`wrote public/${t.file} (${t.size}×${t.size}, ${png.length} bytes)`);
+  const mark = await sharp(SRC).trim({ threshold: 5 }).toBuffer();
+  await mkdir(path.join(ROOT, "public/brand"), { recursive: true });
+  await mkdir(path.join(ROOT, "public/icons"), { recursive: true });
+  for (const s of [512, 128]) {
+    const out = path.join(ROOT, `public/brand/p-mark${s === 512 ? "" : "-" + s}.png`);
+    await sharp(mark).resize(s, s, { fit: "contain", background: clear }).png({ compressionLevel: 9 }).toFile(out);
   }
+
+  const icon = async (size: number, rounded: boolean, padPct: number) => {
+    const pad = Math.round(size * padPct);
+    const inner = await sharp(mark).resize(size - 2 * pad, size - 2 * pad, { fit: "contain", background: clear }).png().toBuffer();
+    return sharp(tile(size, rounded ? Math.round(size * 0.22) : 0)).composite([{ input: inner, top: pad, left: pad }]).png({ compressionLevel: 9 }).toBuffer();
+  };
+  const targets: [string, number, boolean, number][] = [
+    ["public/icons/icon-192.png", 192, true, 0.16],
+    ["public/icons/icon-512.png", 512, true, 0.16],
+    ["public/icons/maskable-512.png", 512, false, 0.24], // keeps the mark inside the 80% safe zone
+    ["public/icons/apple-touch-icon.png", 180, false, 0.16],
+    ["public/favicon-32.png", 32, true, 0.08],
+  ];
+  for (const [file, size, rounded, pad] of targets) {
+    const png = await icon(size, rounded, pad);
+    await writeFile(path.join(ROOT, file), png);
+    console.log(`wrote ${file} (${size}px, ${png.length} bytes)`);
+  }
+  // favicon.ico with embedded 32px + 16px PNGs.
+  const pngs = [await icon(16, true, 0.04), await icon(32, true, 0.08)];
+  const header = Buffer.alloc(6 + 16 * pngs.length);
+  header.writeUInt16LE(0, 0); header.writeUInt16LE(1, 2); header.writeUInt16LE(pngs.length, 4);
+  let offset = header.length;
+  pngs.forEach((p, i) => {
+    const sz = i === 0 ? 16 : 32; const o = 6 + i * 16;
+    header.writeUInt8(sz, o); header.writeUInt8(sz, o + 1); header.writeUInt16LE(1, o + 4); header.writeUInt16LE(32, o + 6);
+    header.writeUInt32LE(p.length, o + 8); header.writeUInt32LE(offset, o + 12); offset += p.length;
+  });
+  await writeFile(path.join(ROOT, "src/app/favicon.ico"), Buffer.concat([header, ...pngs]));
+  console.log("wrote src/app/favicon.ico");
 }
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+main().catch((e) => { console.error(e); process.exit(1); });

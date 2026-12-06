@@ -18,15 +18,27 @@ await page.click('button[type="submit"]');
 await page.waitForURL(/\/app/);
 await page.screenshot({ path: `${shots}/01-home.png`, fullPage: true });
 await page.goto("/app/projects/new");
+// Project Type and Location are rows that open bottom sheets.
+await page.click("#np-type");
 await page.click('label:has(input[value="walkthrough"])');
-await page.selectOption("#np-prop", "new");
+await page.click("#np-location");
+await page.click('label:has(input[name="ui-locationChoice"][value="new"])');
 await page.fill("#np-addr", "48 Birch Road");
 await page.fill("#np-city", "Springfield");
+await page.click("#np-location-done");
+await page.fill("#np-notes", "Full interior walkthrough, phase 1");
 await page.screenshot({ path: `${shots}/02-new.png`, fullPage: true });
 await page.click('button[type="submit"]');
 await page.waitForURL(/\/capture/, { timeout: 15000 });
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${shots}/03-capture.png`, fullPage: true });
+// Capture hub → Dictate Work screen (fake mic stream).
+await page.click('a[href*="/capture/dictate"]');
+await page.waitForURL(/\/capture\/dictate/, { timeout: 15000 });
+await page.waitForTimeout(1500);
+await page.screenshot({ path: `${shots}/03b-dictate.png`, fullPage: true });
+await page.goBack();
+await page.waitForURL(/\/capture(\?|$)/, { timeout: 15000 });
 console.log("URL", page.url(), "EMAIL", email);
 console.log(errors.join("\n") || "no errors");
 await ctx.storageState({ path: "/tmp/state.json" });

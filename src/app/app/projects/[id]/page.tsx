@@ -1,103 +1,241 @@
 import Link from "next/link";
-import { AlertTriangle, Camera, ClipboardList, FileText, Layers, ListChecks, MessageSquareText, Mic } from "lucide-react";
-import { Card, CardBody, CardHeader, LinkButton } from "@/components/ui";
+import { AlertTriangle, Camera, ChevronRight, Images, Mic, MessageSquareText, Plus, StickyNote } from "lucide-react";
+import { EmptyState, LinkButton } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { canEdit } from "@/server/context";
-import { getProjectSummary, listCustomers, listProperties } from "@/server/services/projects";
-import { AreaManager } from "@/components/projects/area-manager";
-import { WalkthroughList } from "@/components/projects/walkthrough-list";
-import { EditProjectButton } from "@/components/projects/edit-project-sheet";
+import { listScopeItems, type ScopeItemRow } from "@/server/services/scope-items";
+import { listPhotos, photoCounts, photoUrls } from "@/server/services/photos";
+import { listCaptureFeed } from "@/server/services/transcripts";
+import { TradeChip, TradeIcon } from "@/components/scope/trade-chip";
+import { qtyDisplay } from "@/components/scope/format";
+import { ProjectNotesEditor } from "@/components/projects/project-notes";
+import { ProjectPhotoAdd } from "@/components/projects/project-photo-add";
 import { loadProject } from "./_data";
 
-export default async function ProjectOverviewPage({ params }: { params: Promise<{ id: string }> }) {
+type Tab = "items" | "photos" | "notes";
+const TABS: Tab[] = ["items", "photos", "notes"];
+
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string | string[] }> }) {
   const { id } = await params;
-  const { ctx, project, areas, walkthroughs } = await loadProject(id);
-  const editable = canEdit(ctx);
-  const [summary, props, custs] = await Promise.all([
-    getProjectSummary(ctx, id),
-    editable ? listProperties(ctx) : Promise.resolve([]),
-    editable ? listCustomers(ctx) : Promise.resolve([]),
-  ]);
+  const sp = await searchParams;
+  const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "items";
+  const { ctx, project, areas } = await loadProject(id);
+  const editable = canEdit(ctx) && project.status !== "archived";
   const base = `/app/projects/${id}`;
-  const stats = [
-    { label: "Areas", value: summary.areas, icon: Layers, href: `${base}#areas` },
-    { label: "Observations", value: summary.observations, icon: MessageSquareText, href: `${base}/capture` },
-    { label: "Scope items", value: summary.scopeItems, icon: ClipboardList, href: `${base}/scope` },
-    { label: "Need review", value: summary.needsReview, icon: AlertTriangle, href: `${base}/scope`, warn: summary.needsReview > 0 },
-    { label: "Photos", value: summary.photos, icon: Camera, href: `${base}/photos` },
-    { label: "Documents", value: summary.documents, icon: FileText, href: `${base}/documents` },
+
+  const [items, counts] = await Promise.all([listScopeItems(ctx, id), photoCounts(ctx, id)]);
+  const photoTotal = Object.values(counts).reduce((a, b) => a + b, 0);
+
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "items", label: `Items (${items.length})` },
+    { key: "photos", label: `Photos (${photoTotal})` },
+    { key: "notes", label: "Notes" },
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Quick actions */}
-      <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr]">
-        <LinkButton href={`${base}/capture`} variant="accent" size="xl" className="w-full">
-          <Mic className="size-6" /> Capture
-        </LinkButton>
-        <LinkButton href={`${base}/scope`} variant="secondary" size="xl" className="w-full text-base">
-          <ListChecks className="size-5" /> Review scope
-          {summary.needsReview > 0 && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning">{summary.needsReview}</span>}
-        </LinkButton>
-        <LinkButton href={`${base}/documents`} variant="secondary" size="xl" className="w-full text-base">
-          <FileText className="size-5" /> Generate document
-        </LinkButton>
-      </div>
-
-      {/* Stats */}
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        {stats.map((s) => (
-          <li key={s.label}>
-            <Link href={s.href} className={cn("flex h-full flex-col gap-1 rounded-2xl border bg-surface p-3.5 shadow-card transition-colors hover:border-border-strong", s.warn ? "border-warning/40" : "border-border")}>
-              <span className={cn("flex items-center gap-1.5 text-xs font-medium", s.warn ? "text-warning" : "text-muted")}>
-                <s.icon className="size-4" /> {s.label}
-              </span>
-              <span className="tabular text-2xl font-semibold">{s.value}</span>
-            </Link>
-          </li>
+    <div className="mx-auto max-w-3xl">
+      <nav aria-label="Project views" className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
+        {tabs.map((t) => (
+          <Link
+            key={t.key}
+            href={t.key === "items" ? base : `${base}?tab=${t.key}`}
+            scroll={false}
+            replace
+            aria-current={tab === t.key ? "page" : undefined}
+            className={cn(
+              "flex h-10 items-center justify-center rounded-lg text-sm font-medium transition-colors",
+              tab === t.key ? "bg-brand bg-cta font-semibold text-brand-fg shadow-glow" : "text-muted hover:text-text",
+            )}
+          >
+            {t.label}
+          </Link>
         ))}
-      </ul>
+      </nav>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="Project details"
-            description={project.description ? undefined : "Add a description, change status, property or customer."}
-            action={editable ? (
-              <EditProjectButton
-                project={{ id: project.id, name: project.name, description: project.description, status: project.status, organizeBy: project.organizeBy, propertyId: project.propertyId, customerId: project.customerId }}
-                properties={props.map((p) => ({ id: p.p.id, name: p.p.name }))}
-                customers={custs.map((c) => ({ id: c.id, name: c.name }))}
-              />
-            ) : undefined}
-          />
-          <CardBody className="space-y-3 text-[15px]">
-            {project.description && <p className="whitespace-pre-line text-text">{project.description}</p>}
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div><dt className="text-muted">Organized by</dt><dd className="font-medium">{{ area: "Area / room", trade: "Trade", sequence: "Work sequence" }[project.organizeBy] ?? project.organizeBy}</dd></div>
-              <div><dt className="text-muted">Created</dt><dd className="font-medium">{project.createdAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</dd></div>
-            </dl>
-          </CardBody>
-        </Card>
+      {tab === "items" && <ItemsTab base={base} items={items} areaOrder={areas.map((a) => a.id)} editable={editable} />}
+      {tab === "photos" && <PhotosTab base={base} projectId={id} editable={editable} />}
+      {tab === "notes" && <NotesTab base={base} projectId={id} notes={project.notes ?? ""} editable={editable} />}
+    </div>
+  );
+}
 
-        <Card>
-          <CardHeader title="Walkthroughs" description="Each site visit groups its notes, photos and measurements." />
-          <CardBody>
-            <WalkthroughList
-              projectId={project.id}
-              canEdit={editable}
-              walkthroughs={walkthroughs.map((w) => ({ id: w.id, title: w.title, status: w.status, startedAt: w.startedAt, completedAt: w.completedAt }))}
-            />
-          </CardBody>
-        </Card>
+/* ─────────── Items ─────────── */
 
-        <Card id="areas" className="scroll-mt-16 lg:col-span-2">
-          <CardHeader title="Areas" description="Rooms and zones used to organize observations, photos and scope items." />
-          <CardBody>
-            <AreaManager projectId={project.id} canEdit={editable} areas={areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind }))} />
-          </CardBody>
-        </Card>
+function ItemsTab({ base, items, areaOrder, editable }: { base: string; items: ScopeItemRow[]; areaOrder: string[]; editable: boolean }) {
+  const review = items.filter((r) => r.item.needsReview).length;
+  // Group by area (project area order), unassigned last. Headers only when there is more than one group.
+  const groups = new Map<string, { label: string; rows: ScopeItemRow[] }>();
+  const sorted = [...items].sort((a, b) => {
+    const ai = a.item.areaId ? areaOrder.indexOf(a.item.areaId) : Number.MAX_SAFE_INTEGER;
+    const bi = b.item.areaId ? areaOrder.indexOf(b.item.areaId) : Number.MAX_SAFE_INTEGER;
+    return ai - bi;
+  });
+  for (const r of sorted) {
+    const key = r.item.areaId ?? "none";
+    const g = groups.get(key) ?? { label: r.areaName ?? "No area", rows: [] };
+    g.rows.push(r);
+    groups.set(key, g);
+  }
+  const showHeaders = groups.size > 1;
+
+  return (
+    <div>
+      {review > 0 && (
+        <Link href={`${base}/scope?review=1`} className="mb-3 flex min-h-11 items-center gap-2 rounded-xl border border-warning/40 bg-warning-soft/50 px-3.5 text-sm text-warning">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span className="flex-1">{review} item{review === 1 ? " needs" : "s need"} your review</span>
+          <ChevronRight className="size-4" />
+        </Link>
+      )}
+
+      {items.length === 0 ? (
+        <EmptyState
+          icon={<MessageSquareText />}
+          title="No scope items yet"
+          body={editable ? "Walk the job and speak what you see, or add an item by hand." : "Scope items for this project will appear here."}
+          action={editable ? <LinkButton href={`${base}/capture`} size="lg"><Mic className="size-5" /> Start capturing</LinkButton> : undefined}
+        />
+      ) : (
+        <div className="space-y-5">
+          {[...groups.entries()].map(([key, g]) => (
+            <section key={key}>
+              {showHeaders && <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-muted uppercase">{g.label}</h2>}
+              <ul className="space-y-2.5">
+                {g.rows.map((r) => <li key={r.item.id}><ItemCard base={base} row={r} /></li>)}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {editable && (
+        <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 mt-5 lg:bottom-6">
+          <LinkButton href={`${base}/scope/new`} size="lg" className="w-full rounded-2xl">
+            <Plus className="size-5" strokeWidth={2.5} /> Add Item
+          </LinkButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ItemCard({ base, row }: { base: string; row: ScopeItemRow }) {
+  const i = row.item;
+  const thumb = row.photos[0]?.thumbUrl;
+  const qty = qtyDisplay(i.quantity, i.unit, i.quantityStatus);
+  const detail = i.locationLabel && i.locationLabel.toLowerCase() !== (row.areaName ?? "").toLowerCase() ? i.locationLabel : null;
+  const location = [row.areaName, detail].filter(Boolean).join(" · ");
+  const meta = [qty, location].filter(Boolean);
+  return (
+    <Link href={`${base}/scope/${i.id}`} className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-2.5 pr-3 shadow-card transition-colors hover:border-border-strong">
+      <div className="relative flex size-[76px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2">
+        {thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element -- signed URLs
+          <img src={thumb} alt="" className="size-full object-cover" loading="lazy" />
+        ) : (
+          <TradeIcon trade={i.trade} className="size-7 text-subtle" />
+        )}
       </div>
+      <div className="min-w-0 flex-1">
+        <TradeChip trade={i.trade} />
+        <p className="mt-1 line-clamp-2 text-[15px] leading-snug font-semibold text-text">{i.proposedAction}</p>
+        {meta.length > 0 ? (
+          <p className="mt-0.5 truncate text-[13px] text-muted">{meta.join(" • ")}</p>
+        ) : (
+          <p className="mt-0.5 text-[13px] text-subtle">No quantity yet</p>
+        )}
+      </div>
+      {i.needsReview && <span className="size-2.5 shrink-0 rounded-full bg-warning" role="img" aria-label="Needs review" title="Needs review" />}
+      <ChevronRight className="size-5 shrink-0 text-muted" />
+    </Link>
+  );
+}
+
+/* ─────────── Photos ─────────── */
+
+async function PhotosTab({ base, projectId, editable }: { base: string; projectId: string; editable: boolean }) {
+  const { ctx } = await loadProject(projectId);
+  const rows = await listPhotos(ctx, projectId);
+  return (
+    <div className="space-y-4">
+      {editable && <ProjectPhotoAdd projectId={projectId} />}
+      {rows.length === 0 ? (
+        <EmptyState icon={<Camera />} title="No photos yet" body={editable ? "Take photos as you walk the property. They're kept at full quality and ready for reports." : "Photos taken on this project will appear here."} />
+      ) : (
+        <>
+          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {rows.map((p) => (
+              <li key={p.id}>
+                <Link href={`${base}/photos/${p.id}`} className="group relative block overflow-hidden rounded-xl border border-border bg-surface-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- signed URLs */}
+                  <img src={photoUrls(p).thumb} alt={p.caption ?? "Project photo"} className="aspect-square w-full object-cover transition-transform group-hover:scale-[1.03]" loading="lazy" />
+                  {p.areaName && (
+                    <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-2 pt-4 pb-1 text-[11px] font-medium text-white">{p.areaName}</span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <Link href={`${base}/photos`} className="flex min-h-12 items-center gap-3 rounded-2xl border border-border bg-surface px-4 text-[15px] hover:border-border-strong">
+            <Images className="size-5 text-muted" />
+            <span className="flex-1">Filter, group and organize photos</span>
+            <ChevronRight className="size-4 text-muted" />
+          </Link>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ─────────── Notes ─────────── */
+
+const fmtWhen = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+async function NotesTab({ base, projectId, notes, editable }: { base: string; projectId: string; notes: string; editable: boolean }) {
+  const { ctx } = await loadProject(projectId);
+  const feed = (await listCaptureFeed(ctx, projectId, { limit: 60 })).filter((e) => e.transcript && e.transcript.text.trim());
+  return (
+    <div className="space-y-6">
+      <ProjectNotesEditor projectId={projectId} initial={notes} canEdit={editable} />
+
+      <section>
+        <div className="mb-2 flex items-center justify-between px-1">
+          <h2 className="text-xs font-semibold tracking-wide text-muted uppercase">Capture notes</h2>
+          {editable && <Link href={`${base}/capture`} className="text-sm font-medium text-brand">Add note</Link>}
+        </div>
+        {feed.length === 0 ? (
+          <EmptyState icon={<StickyNote />} title="No capture notes yet" body="Voice notes and typed notes from site visits appear here, newest first." />
+        ) : (
+          <ul className="space-y-2.5">
+            {feed.map((e) => (
+              <li key={e.key} className="rounded-2xl border border-border bg-surface p-4 shadow-card">
+                <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                  {e.kind === "voice" ? <Mic className="size-3.5" /> : <MessageSquareText className="size-3.5" />}
+                  <time dateTime={e.at.toISOString()}>{fmtWhen(e.at)}</time>
+                  {e.areaName && <><span aria-hidden>•</span><span>{e.areaName}</span></>}
+                  {e.transcript?.edited && <><span aria-hidden>•</span><span>edited</span></>}
+                  {e.observationCount > 0 && <><span aria-hidden>•</span><span>{e.observationCount} observation{e.observationCount === 1 ? "" : "s"}</span></>}
+                </div>
+                <p className="text-[15px] leading-relaxed whitespace-pre-line text-text">{e.transcript!.text}</p>
+                {e.items.length > 0 && (
+                  <ul className="mt-3 space-y-1.5">
+                    {e.items.map((it) => (
+                      <li key={it.id}>
+                        <Link href={`${base}/scope/${it.id}`} className="flex min-h-10 items-center gap-2 rounded-xl bg-surface-2 px-3 text-sm hover:bg-surface-3">
+                          <TradeChip trade={it.trade} />
+                          <span className="min-w-0 flex-1 truncate">{it.proposedAction}</span>
+                          {it.needsReview && <span className="size-2 shrink-0 rounded-full bg-warning" aria-label="Needs review" />}
+                          <ChevronRight className="size-4 shrink-0 text-muted" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

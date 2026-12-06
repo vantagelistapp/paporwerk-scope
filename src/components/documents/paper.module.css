@@ -1,0 +1,33 @@
+/* The document itself is always printed on white paper: light design tokens scoped to the
+ * document view, whatever the app theme (dark by default). Values mirror :root in globals.css. */
+.paper {
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef2f5;
+  --surface-3: #e2e8ed;
+  --border: #d5dde3;
+  --border-strong: #b9c5ce;
+  --text: #0e1418;
+  --muted: #55636d;
+  --subtle: #84929c;
+  --brand: #0b9fb4;
+  --brand-hover: #0a8ea1;
+  --brand-fg: #ffffff;
+  --brand-soft: #dcf5f9;
+  --accent: #0b9fb4;
+  --accent-soft: #dcf5f9;
+  --success: #1f8a52;
+  --success-soft: #def3e7;
+  --warning: #a66700;
+  --warning-soft: #fdf1d8;
+  --danger: #c0392b;
+  --danger-soft: #fde8e6;
+  --info: #2160b8;
+  --info-soft: #e4eefb;
+  --ring: #0b9fb4;
+  --shadow: 0 1px 2px rgb(14 20 24 / 0.06), 0 1px 1px rgb(14 20 24 / 0.04);
+  --shadow-lg: 0 12px 32px -12px rgb(14 20 24 / 0.3);
+  --glow: 0 0 0 1px rgb(11 159 180 / 0.25), 0 8px 24px -8px rgb(11 159 180 / 0.45);
+  color-scheme: light;
+  color: var(--text);
+}

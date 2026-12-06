@@ -17,7 +17,7 @@ import {
   scopeItemDetails,
   scopeItemMetaLine,
 } from "@/components/documents/format";
-import { LOGO, type PdfImages } from "./images";
+import { LOGO, MARK, type PdfImages } from "./images";
 
 /**
  * Server-side PDF renderer for a frozen DocumentSnapshot (pdfkit, US Letter).
@@ -375,10 +375,11 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
 
   /* ───────────── blocks ───────────── */
 
-  const scopeTable = (groups: SnapshotScopeGroup[], showPricing: boolean, showTrace: boolean) => {
-    const cols: Col[] = showPricing
-      ? [{ header: "Ref", width: 34 }, { header: "Work", width: CW - 34 - 92 - 78 }, { header: "Quantity", width: 92, align: "right" }, { header: "Amount", width: 78, align: "right" }]
-      : [{ header: "Ref", width: 34 }, { header: "Work", width: CW - 34 - 100 }, { header: "Quantity", width: 100, align: "right" }];
+  const scopeTable = (groups: SnapshotScopeGroup[], showPricing: boolean, showTrace: boolean, showQuantities = true) => {
+    const qtyW = showQuantities ? (showPricing ? 92 : 100) : 0;
+    const cols: Col[] = [{ header: "Ref", width: 34 }, { header: "Work", width: CW - 34 - qtyW - (showPricing ? 78 : 0) }];
+    if (showQuantities) cols.push({ header: "Quantity", width: qtyW, align: "right" });
+    if (showPricing) cols.push({ header: "Amount", width: 78, align: "right" });
     const currency = findPricing()?.currency ?? "USD";
     for (const g of groups) {
       const rows: Cell[][] = g.items.map((i) => {
@@ -388,7 +389,8 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
         for (const d of scopeItemDetails(i, showTrace, nums))
           work.push({ label: `${d.label}: `, text: d.value, size: 8.5, color: d.tone === "warning" ? C.warn : d.tone === "muted" ? C.muted : C.text, gapBefore: 2.5 });
         const qty = itemQuantityText(i);
-        const row: Cell[] = [i.ref, work, qty ? [{ text: qty, size: 9.5, color: i.quantityMarker && i.quantityMarker !== "≈" ? C.warn : C.text }] : ""];
+        const row: Cell[] = [i.ref, work];
+        if (showQuantities) row.push(qty ? [{ text: qty, size: 9.5, color: i.quantityMarker && i.quantityMarker !== "≈" ? C.warn : C.text }] : "");
         if (showPricing) row.push(i.lineTotal ? money(i.lineTotal, currency) : "—");
         return row;
       });
@@ -445,7 +447,7 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
         bullets(b.items, b.title);
         break;
       case "scope":
-        scopeTable(b.groups, b.showPricing, b.showTrace);
+        scopeTable(b.groups, b.showPricing, b.showTrace, b.showQuantities !== false);
         break;
       case "observations":
         for (const g of b.groups)
@@ -506,7 +508,10 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
     const scale = Math.min(170 / logo.width, 46 / logo.height);
     doc.image(logo.buf, ML, hy, { width: logo.width * scale, height: logo.height * scale });
   } else {
-    font("b", 16, s.org.branded ? brand : C.text).text(t(s.org.name), ML, hy + 4, { width: CW - 230 });
+    const mark = o.images.get(MARK);
+    const nx = mark ? ML + 38 : ML;
+    if (mark) doc.image(mark.buf, ML, hy - 2, { width: 30, height: 30 });
+    font("b", 16, s.org.branded ? brand : C.text).text(t(s.org.name), nx, hy + 4, { width: CW - 230 - (nx - ML) });
   }
   const contact = [
     s.org.legalName && s.org.legalName !== s.org.name ? s.org.legalName : null,
@@ -620,7 +625,7 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
     font("r", 7.5, C.muted).text(t(footerLeft), ML, fy + 7, { width: CW - 190, lineBreak: false, ellipsis: true });
     font("m", 7.5, C.text).text(t(`${s.revisionCode} · Page ${i - range.start + 1} of ${total}`), W - MR - 190, fy + 7, { width: 190, align: "right", lineBreak: false, ...NUM });
     font("r", 6.5, C.subtle).text(`Integrity ${hash12}`, ML, fy + 19, { width: 200, lineBreak: false, ...NUM });
-    if (!s.org.branded) font("r", 6.5, C.subtle).text("Prepared with PAPORWERK Scope", W - MR - 200, fy + 19, { width: 200, align: "right", lineBreak: false });
+    if (s.org.poweredBy ?? !s.org.branded) font("r", 6.5, C.subtle).text("Prepared with PAPORWERK Scope", W - MR - 200, fy + 19, { width: 200, align: "right", lineBreak: false });
     if (o.status !== "approved") {
       const label = o.status === "draft" ? "DRAFT — not approved for delivery" : "SUPERSEDED";
       doc.save();

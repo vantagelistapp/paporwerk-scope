@@ -1,5 +1,5 @@
-import { FileText } from "lucide-react";
-import { EmptyState, Section } from "@/components/ui";
+import { FileText, Plus } from "lucide-react";
+import { EmptyState } from "@/components/ui";
 import { GenerateDocumentForm, type KindOption } from "@/components/documents/generate-form";
 import { DocumentList } from "@/components/documents/document-list";
 import { documentFormData, listDocuments } from "@/server/services/documents";
@@ -10,7 +10,7 @@ import { DOCUMENT_KIND_DEFAULTS, DOCUMENT_KIND_DESCRIPTIONS } from "@/lib/contra
 import { loadProject } from "../_data";
 import { generateDocumentAction } from "./actions";
 
-export const metadata = { title: "Documents" };
+export const metadata = { title: "Reports" };
 
 export default async function ProjectDocumentsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
@@ -29,10 +29,33 @@ export default async function ProjectDocumentsPage({ params, searchParams }: { p
   }));
   const organizeBy: OrganizeBy = (ORGANIZE_BY as readonly string[]).includes(project.organizeBy) ? (project.organizeBy as OrganizeBy) : "area";
 
+  const editor = canEdit(ctx);
+
   return (
-    <div className="space-y-2">
-      {canEdit(ctx) ? (
-        <Section title="Generate a document">
+    <div className="space-y-8">
+      <section aria-labelledby="reports-h">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 id="reports-h" className="text-lg font-semibold text-text">
+            Reports{docs.length ? <span className="ml-1.5 text-sm font-normal text-muted">{docs.length}</span> : null}
+          </h2>
+          {editor && docs.length ? (
+            <a href="#generate" className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-brand bg-cta px-3.5 text-sm font-semibold text-brand-fg shadow-glow hover:brightness-110">
+              <Plus className="size-4" /> New report
+            </a>
+          ) : null}
+        </div>
+        {docs.length ? (
+          <DocumentList rows={docs} />
+        ) : (
+          <EmptyState icon={<FileText />} title="No reports yet" body="Pick a report type below. Each report keeps a full revision history; nothing is sent to a customer until you approve and share it." />
+        )}
+      </section>
+      {editor ? (
+        <section id="generate" aria-labelledby="generate-h" className="scroll-mt-20">
+          <h2 id="generate-h" className="mb-1 text-lg font-semibold text-text">
+            New report
+          </h2>
+          <p className="mb-4 text-sm text-muted">Choose a type. The draft is built from this project&apos;s items, photos and notes.</p>
           <GenerateDocumentForm
             projectId={id}
             kinds={kinds}
@@ -47,15 +70,8 @@ export default async function ProjectDocumentsPage({ params, searchParams }: { p
           {!plan.features.brandedDocuments ? (
             <p className="mt-3 text-sm text-muted">On the {plan.name} plan, documents show your company name without a logo and carry a small “Prepared with PAPORWERK Scope” line.</p>
           ) : null}
-        </Section>
+        </section>
       ) : null}
-      <Section title={`Project documents${docs.length ? ` (${docs.length})` : ""}`}>
-        {docs.length ? (
-          <DocumentList rows={docs} />
-        ) : (
-          <EmptyState icon={<FileText />} title="No documents yet" body="Pick a document type above. Each document keeps a full revision history; nothing is sent to a customer until you approve and share it." />
-        )}
-      </Section>
     </div>
   );
 }

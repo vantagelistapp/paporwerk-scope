@@ -5,6 +5,7 @@ import { toResult, type ActionResult } from "@/server/action";
 import { invalid } from "@/server/errors";
 import { completeWalkthrough, createArea, startWalkthrough } from "@/server/services/projects";
 import { deleteRecording } from "@/server/services/recordings";
+import { listScopeItems } from "@/server/services/scope-items";
 import {
   deleteTranscript,
   editTranscript,
@@ -24,12 +25,45 @@ export interface ProcessedSave {
   transcriptId: string;
   processingError: string | null;
   itemCount: number;
+  scopeItemIds: string[];
 }
 const summarize = (transcriptId: string, o: ProcessOutcome): ProcessedSave => ({
   transcriptId,
   processingError: o.ok ? null : o.error,
   itemCount: o.ok ? o.result.scopeItemIds.length : 0,
+  scopeItemIds: o.ok ? o.result.scopeItemIds : [],
 });
+
+/** Lean view of drafted scope items for the Dictate Work summary. */
+export interface CaptureItemSummary {
+  id: string;
+  trade: string;
+  proposedAction: string;
+  quantity: string | null;
+  unit: string | null;
+  location: string | null;
+  needsReview: boolean;
+}
+
+export async function captureItemsSummaryAction(projectId: string, ids: string[]): Promise<ActionResult<CaptureItemSummary[]>> {
+  const ctx = await requireCtx();
+  return toResult(async () => {
+    const want = new Set(ids.slice(0, 200));
+    if (!want.size) return [];
+    const rows = await listScopeItems(ctx, projectId, { changeOrderId: "any" });
+    return rows
+      .filter((r) => want.has(r.item.id))
+      .map((r) => ({
+        id: r.item.id,
+        trade: r.item.trade,
+        proposedAction: r.item.proposedAction,
+        quantity: r.item.quantity,
+        unit: r.item.unit,
+        location: r.item.locationLabel ?? r.areaName,
+        needsReview: r.item.needsReview,
+      }));
+  });
+}
 
 export async function addCaptureAreaAction(projectId: string, name: string): Promise<ActionResult<{ id: string; name: string }>> {
   const ctx = await requireCtx();

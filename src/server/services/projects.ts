@@ -2,14 +2,14 @@ import "server-only";
 import { and, asc, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
-import { areas, auditEvents, customers, documents, projects, properties, users, walkthroughs } from "@/server/db/schema";
+import { areas, auditEvents, customers, documents, photos, projects, properties, users, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { nextCounter } from "@/server/counters";
 import { audit } from "@/server/audit";
 import { planFor } from "@/lib/plans";
-import { limitReached } from "@/server/errors";
+import { limitReached, notFound } from "@/server/errors";
 import { PROJECT_MODES } from "@/lib/contracts/domain";
 
 const opt = (max = 500) => z.string().trim().max(max).optional().nullable().transform((v) => (v ? v : null));
@@ -86,6 +86,7 @@ export const ProjectInput = z.object({
   propertyId: z.string().uuid().optional().nullable().or(z.literal("")).transform((v) => v || null),
   customerId: z.string().uuid().optional().nullable().or(z.literal("")).transform((v) => v || null),
   description: opt(4000),
+  notes: opt(8000),
 });
 
 /** Update schema: no defaults, so omitted fields are left untouched (zod 4 applies defaults inside partial). */
@@ -174,6 +175,23 @@ export async function updateProject(ctx: OrgContext, id: string, input: Partial<
   if (d.customerId) await owned(ctx, customers, d.customerId, "Customer");
   const [p] = await db.update(projects).set({ ...d, ...(status ? { status } : {}), ...(organizeBy ? { organizeBy } : {}), updatedAt: new Date() }).where(inOrg(ctx, projects, eq(projects.id, id))).returning();
   await audit(ctx, "project.update", { type: "project", id }, { fields: Object.keys(input), projectId: id });
+  return p;
+}
+
+/**
+ * Sets (or clears) the project's cover photo. The photo must belong to this project in this org.
+ */
+export async function setProjectCoverPhoto(ctx: OrgContext, projectId: string, photoId: string | null) {
+  assertRole(ctx, "member");
+  await owned(ctx, projects, projectId, "Project");
+  if (photoId !== null) {
+    const id = z.string().uuid().safeParse(photoId);
+    if (!id.success) throw notFound("Photo");
+    const ph = await owned(ctx, photos, id.data, "Photo");
+    if (ph.projectId !== projectId) throw notFound("Photo");
+  }
+  const [p] = await db.update(projects).set({ coverPhotoId: photoId, updatedAt: new Date() }).where(inOrg(ctx, projects, eq(projects.id, projectId))).returning();
+  await audit(ctx, "project.cover_photo", { type: "project", id: projectId }, { projectId, photoId });
   return p;
 }
 
@@ -310,4 +328,63 @@ export async function recentDocuments(ctx: OrgContext, limit = 5) {
     .where(inOrg(ctx, documents))
     .orderBy(desc(documents.updatedAt))
     .limit(Math.min(Math.max(limit, 1), 50));
+}
+
+/* ─────────── Home dashboard (org-wide) ─────────── */
+export interface HomeStats {
+  activeProjects: number;
+  /** Scope items (not excluded, not change-order lines) across active projects. */
+  scopeItems: number;
+  /** Of those, items flagged for review. */
+  needsReview: number;
+  /** Documents on non-archived projects. */
+  reports: number;
+  properties: number;
+  customers: number;
+}
+
+/** Org-wide counts for the home dashboard rows. Every subquery is filtered by org. */
+export async function homeStats(ctx: OrgContext): Promise<HomeStats> {
+  const o = ctx.orgId;
+  const r = await db.execute<Record<keyof HomeStats, string | number>>(sql`
+    select
+      (select count(*) from projects where org_id = ${o} and status = 'active') as "activeProjects",
+      (select count(*) from scope_items si join projects p on p.id = si.project_id and p.org_id = ${o}
+        where si.org_id = ${o} and p.status = 'active' and si.change_order_id is null and si.status <> 'excluded') as "scopeItems",
+      (select count(*) from scope_items si join projects p on p.id = si.project_id and p.org_id = ${o}
+        where si.org_id = ${o} and p.status = 'active' and si.needs_review = true and si.status <> 'excluded') as "needsReview",
+      (select count(*) from documents d join projects p on p.id = d.project_id and p.org_id = ${o}
+        where d.org_id = ${o} and p.status <> 'archived') as "reports",
+      (select count(*) from properties where org_id = ${o}) as "properties",
+      (select count(*) from customers where org_id = ${o}) as "customers"`);
+  const row = r.rows[0];
+  return {
+    activeProjects: Number(row.activeProjects), scopeItems: Number(row.scopeItems), needsReview: Number(row.needsReview),
+    reports: Number(row.reports), properties: Number(row.properties), customers: Number(row.customers),
+  };
+}
+
+/** Cover photo of the most recently updated active project that has one (tenant-checked), or null. */
+export async function latestCoverPhoto(ctx: OrgContext) {
+  const [row] = await db
+    .select({ photo: photos, projectId: projects.id, projectName: projects.name })
+    .from(projects)
+    .innerJoin(photos, and(eq(photos.id, projects.coverPhotoId), eq(photos.projectId, projects.id), eq(photos.orgId, ctx.orgId)))
+    .where(inOrg(ctx, projects, eq(projects.status, "active")))
+    .orderBy(desc(projects.updatedAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Latest audit events across the whole org (project-scoped events only), newest first. */
+export async function listOrgActivity(ctx: OrgContext, opts: { limit?: number } = {}) {
+  const limit = Math.min(Math.max(Math.floor(opts.limit ?? 50) || 50, 1), 200);
+  return db
+    .select({ event: auditEvents, userName: users.name, projectName: projects.name })
+    .from(auditEvents)
+    .innerJoin(projects, and(eq(projects.id, auditEvents.projectId), eq(projects.orgId, ctx.orgId)))
+    .leftJoin(users, eq(users.id, auditEvents.userId))
+    .where(eq(auditEvents.orgId, ctx.orgId))
+    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+    .limit(limit);
 }

@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   applicationName: "PAPORWERK Scope",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "Scope", statusBarStyle: "default" },
-  icons: { icon: "/icon.svg", apple: "/icons/apple-touch-icon.png" },
+  icons: { icon: [{ url: "/favicon-32.png", sizes: "32x32", type: "image/png" }, { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/icons/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
@@ -18,8 +18,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#090d10" },
-    { media: "(prefers-color-scheme: dark)", color: "#090d10" },
+    { media: "(prefers-color-scheme: light)", color: "#0b141a" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b141a" },
   ],
 };
 

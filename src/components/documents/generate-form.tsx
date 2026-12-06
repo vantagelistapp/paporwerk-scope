@@ -7,6 +7,7 @@ import { Button, Field, FormError, Input, Select, Textarea, cn } from "@/compone
 import type { DocumentKind, OrganizeBy } from "@/lib/contracts/domain";
 import type { DocumentOptionsInput, PhotoSize } from "@/lib/contracts/document";
 import type { ActionResult } from "@/server/action";
+import { Switch } from "./switch";
 
 export interface KindOption {
   kind: DocumentKind;
@@ -34,6 +35,8 @@ interface State {
   organizeBy: OrganizeBy;
   includePricing: boolean;
   includePhotos: boolean;
+  includeQuantities: boolean;
+  includeMeasurements: boolean;
   photoSize: PhotoSize;
   areaIds: string[];
   walkthroughId: string;
@@ -84,6 +87,8 @@ export function GenerateDocumentForm({
       organizeBy: d.organizeBy && kind !== "scope_of_work" ? d.organizeBy : defaultOrganizeBy,
       includePricing: d.includePricing ?? false,
       includePhotos: d.includePhotos ?? true,
+      includeQuantities: prev?.includeQuantities ?? true,
+      includeMeasurements: prev?.includeMeasurements ?? false,
       photoSize: d.photoSize ?? "small",
       areaIds: prev?.areaIds ?? [],
       walkthroughId: prev?.walkthroughId ?? "",
@@ -135,6 +140,8 @@ export function GenerateDocumentForm({
           organizeBy: s.organizeBy,
           includePricing: s.kind === "estimate" ? true : s.includePricing,
           includePhotos: s.includePhotos,
+          includeQuantities: s.includeQuantities,
+          includeMeasurements: s.includeMeasurements,
           photoSize: s.photoSize,
           areaIds: s.areaIds.length ? s.areaIds : null,
           walkthroughId: s.walkthroughId || null,
@@ -245,6 +252,10 @@ export function GenerateDocumentForm({
             {s.kind !== "photo_package" && s.kind !== "before_after" ? (
               <Toggle label="Include photos" hint="Referenced and area photos" checked={s.includePhotos} onChange={(v) => set("includePhotos", v)} />
             ) : null}
+            {hasScope ? <Toggle label="Include quantities" hint="Quantity column with ≈ / to-verify markers" checked={s.includeQuantities} onChange={(v) => set("includeQuantities", v)} /> : null}
+            {s.kind !== "photo_package" && s.kind !== "before_after" ? (
+              <Toggle label="Include measurements" hint="Recorded measurements by area, verbatim" checked={s.includeMeasurements} onChange={(v) => set("includeMeasurements", v)} />
+            ) : null}
           </div>
 
           {s.includePhotos || s.kind === "photo_package" || s.kind === "before_after" ? (
@@ -334,12 +345,12 @@ export function GenerateDocumentForm({
 
 function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <label className={cn("flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border px-3.5 py-2.5", disabled && "opacity-70")}>
+    <div className={cn("flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5", disabled && "opacity-70")}>
       <span className="min-w-0">
         <span className="block text-[15px] font-medium">{label}</span>
         {hint ? <span className="block text-[13px] text-muted">{hint}</span> : null}
       </span>
-      <input type="checkbox" className="size-5 shrink-0 accent-[var(--brand)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-    </label>
+      <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
+    </div>
   );
 }

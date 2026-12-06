@@ -1,4 +1,6 @@
 import "server-only";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import sharp from "sharp";
 import { storage } from "@/server/storage";
 import type { DocumentSnapshot } from "@/lib/contracts/document";
@@ -12,6 +14,16 @@ export type PdfImages = Map<string, PdfImage>;
 
 /** Key of the logo entry in the images map. */
 export const LOGO = "__logo__";
+/** Key of the PAPORWERK Scope "P" mark, used in the header when the org has no logo of its own. */
+export const MARK = "__mark__";
+
+let markCache: Promise<PdfImage | null> | null = null;
+function scopeMark(): Promise<PdfImage | null> {
+  markCache ??= readFile(path.join(process.cwd(), "public", "brand", "p-mark-128.png"))
+    .then((buf) => ({ buf, width: 128, height: 128 }))
+    .catch(() => null);
+  return markCache;
+}
 
 /**
  * Loads every image a snapshot references from private storage and normalizes it for
@@ -56,6 +68,8 @@ export async function prepareImages(s: DocumentSnapshot, opts: { concurrency?: n
     });
   }
   const limit = Math.max(1, opts.concurrency ?? 4);
+  const mark = await scopeMark();
+  if (mark) out.set(MARK, mark);
   let i = 0;
   await Promise.all(
     Array.from({ length: Math.min(limit, jobs.length) }, async () => {

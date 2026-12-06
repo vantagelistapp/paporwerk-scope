@@ -40,11 +40,9 @@ import {
   DOCUMENT_KIND_META,
   PROJECT_MODE_LABELS,
   TRADE_LABELS,
-  TRADE_SEQUENCE,
   UNIT_LABELS,
   isKnownUnit,
   type DocumentKind,
-  type OrganizeBy,
   type PhotoPhase,
   type ProjectMode,
   type QuantityStatus,
@@ -103,7 +101,6 @@ export function snapshotHash(s: DocumentSnapshot | unknown): string {
  * the same contract signature and is deterministic — swap for the import 1:1.
  */
 type ScopeItemRow = typeof scopeItems.$inferSelect;
-type AreaRow = typeof areas.$inferSelect;
 
 /* ═══════════════════════ Labels ═══════════════════════ */
 
@@ -403,7 +400,7 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
     add("context", "Document scope", [{ type: "keyValues", items: kv }]);
   }
 
-  const scopeBlock = (groups: SnapshotScopeGroup[]): SnapshotBlock => ({ type: "scope", groups, showPricing: !!pricing, showTrace: options.showTraceRefs });
+  const scopeBlock = (groups: SnapshotScopeGroup[]): SnapshotBlock => ({ type: "scope", groups, showPricing: !!pricing, showTrace: options.showTraceRefs, showQuantities: options.includeQuantities });
   const excludedList = (): SnapshotBlock[] =>
     excludedItems.length
       ? [{ type: "list", title: "Excluded from this scope", items: excludedItems.map((i) => [i.locationLabel ?? (i.areaId ? areaById.get(i.areaId)?.name : null), i.proposedAction].filter(Boolean).join(" — ")) }]
@@ -564,6 +561,27 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
     gridOrder.push(...orphans);
   }
   usedPhotos.splice(0, usedPhotos.length, ...[...new Set(gridOrder)]);
+  if (options.includeMeasurements && !["photo_package", "before_after"].includes(kind)) {
+    // Recorded measurements, verbatim (value + unit + status), grouped by area. Change orders list
+    // only measurements tied to their own line items.
+    const coItemIds = co ? new Set(activeItems.map((i) => i.id)) : null;
+    const rows = measRows
+      .filter((m) => inArea(m.areaId) && (!coItemIds || (!!m.scopeItemId && coItemIds.has(m.scopeItemId))))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+    const byArea = new Map<string, { label: string; order: number; items: string[] }>();
+    for (const m of rows) {
+      const a = m.areaId ? areaById.get(m.areaId) : undefined;
+      const key = a?.id ?? "none";
+      const g = byArea.get(key) ?? { label: a?.name ?? "General", order: a ? a.sortOrder : Number.MAX_SAFE_INTEGER, items: [] };
+      const unit = isKnownUnit(m.unit) ? UNIT_LABELS[m.unit].short : m.unit;
+      const marker = m.status === "approximate" ? "≈ " : "";
+      const note = m.status === "needs_verification" ? " (to be verified)" : "";
+      g.items.push(`${m.label}: ${marker}${dec(m.value).toString()} ${unit}${note}`);
+      byArea.set(key, g);
+    }
+    const groups = [...byArea.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+    if (groups.length) add("measurements", "Measurements", groups.map((g) => ({ type: "list", title: g.label, items: g.items }) as SnapshotBlock));
+  }
   if (options.notes) add("notes", "Notes", [{ type: "paragraph", text: options.notes, tone: "normal" }]);
 
   const snapPhotos: SnapshotPhoto[] = usedPhotos.map((id) => {
@@ -587,7 +605,7 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
 
   const allSnapItems = scopeGroups.flatMap((g) => g.items);
   const revisionCode = `${meta.number} Rev ${meta.revision}`;
-  const branded = plan.features.brandedDocuments;
+  const branded = plan.features.brandedDocuments && options.useBranding;
   const snapshot: DocumentSnapshot = {
     schemaVersion: DOCUMENT_SNAPSHOT_VERSION,
     kind,
@@ -610,6 +628,7 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
       footer: branded ? org.documentFooter : null,
       logoKey: branded ? org.logoStorageKey : null,
       branded,
+      poweredBy: !plan.features.brandedDocuments,
     },
     customer: customer
       ? { name: customer.name, company: customer.company, email: customer.email, phone: customer.phone, addressLines: addressLines(customer) }
@@ -894,4 +913,40 @@ export function signSnapshotMedia(s: DocumentSnapshot, orgId: string, ttlSec = 3
   const photosOut: Record<string, string> = {};
   for (const p of s.photos) if (mine(p.key)) photosOut[p.id] = signedMediaUrl(p.key, { ttlSec });
   return { photos: photosOut, logo: s.org.branded && mine(s.org.logoKey) ? signedMediaUrl(s.org.logoKey!, { ttlSec }) : null };
+}
+
+/* ═══════════════════════ Export settings ═══════════════════════ */
+
+/** Options the Export screen toggles. */
+export const EXPORT_TOGGLE_KEYS = ["includePhotos", "includeMeasurements", "includeQuantities", "useBranding"] as const;
+export type ExportToggleKey = (typeof EXPORT_TOGGLE_KEYS)[number];
+export type ExportToggles = Record<ExportToggleKey, boolean>;
+const ExportTogglesSchema = z.object({ includePhotos: z.boolean(), includeMeasurements: z.boolean(), includeQuantities: z.boolean(), useBranding: z.boolean() });
+const EXPORT_TOGGLE_LABELS: Record<ExportToggleKey, string> = { includePhotos: "photos", includeMeasurements: "measurements", includeQuantities: "quantities", useBranding: "branded template" };
+
+/** Toggle values a snapshot was built with (older snapshots lack the newer keys → schema defaults). */
+export function exportTogglesOf(options: Partial<DocumentOptions> | null | undefined): ExportToggles {
+  const o = options ?? {};
+  return { includePhotos: o.includePhotos ?? true, includeMeasurements: o.includeMeasurements ?? false, includeQuantities: o.includeQuantities ?? true, useBranding: o.useBranding ?? true };
+}
+
+/**
+ * Resolves the revision to export with the requested toggles. When they match the revision's
+ * own options, that revision is returned unchanged. Otherwise the document settings are updated
+ * and a NEW draft revision is generated from current project data (earlier revisions stay frozen).
+ * Branding is ignored on plans without branded documents.
+ */
+export async function prepareExportRevision(ctx: OrgContext, documentId: string, revisionId: string, togglesIn: ExportToggles) {
+  const toggles = ExportTogglesSchema.parse(togglesIn);
+  const rev = await owned(ctx, documentRevisions, revisionId, "Document revision");
+  if (rev.documentId !== documentId) throw notFound("Document revision");
+  const current = exportTogglesOf((rev.snapshot as DocumentSnapshot).options);
+  if (!planFor(ctx.plan).features.brandedDocuments) toggles.useBranding = current.useBranding;
+  const changed = EXPORT_TOGGLE_KEYS.filter((k) => toggles[k] !== current[k]);
+  if (!changed.length) return { revisionId: rev.id, revision: rev.revision, status: rev.status, created: false };
+  assertRole(ctx, "member");
+  await updateDocumentSettings(ctx, documentId, { options: toggles });
+  const summary = `Export settings changed: ${changed.map((k) => `${EXPORT_TOGGLE_LABELS[k]} ${toggles[k] ? "on" : "off"}`).join(", ")}.`;
+  const r = await regenerate(ctx, documentId, summary);
+  return { revisionId: r.id, revision: r.revision, status: r.status, created: true };
 }
