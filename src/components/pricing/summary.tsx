@@ -70,7 +70,7 @@ export function PricingSummary({
           {footer}
         </div>
       </Card>
-      <div className="no-print fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-border bg-surface/95 px-4 py-2 shadow-pop backdrop-blur lg:hidden">
+      <div className="no-print fixed inset-x-0 bottom-[max(0px,calc(var(--nav-offset)-1rem))] z-30 border-t border-border bg-surface/95 px-4 py-2 shadow-pop backdrop-blur lg:hidden">
         <button type="button" onClick={() => setOpen(true)} className="mx-auto flex min-h-11 w-full max-w-lg items-center justify-between gap-3 text-left" aria-haspopup="dialog">
           <span className="min-w-0">
             <span className="block text-xs text-muted">

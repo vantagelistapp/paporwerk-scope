@@ -116,45 +116,20 @@ export function CaptureHub(props: CaptureHubProps) {
 
   return (
     <div className="space-y-5 pb-4">
-      {/* Context: walkthrough + area */}
-      <div className="space-y-3">
-        <WalkthroughSelect
-          projectId={projectId}
-          walkthroughs={props.walkthroughs}
-          walkthroughId={walkthroughId}
-          required={props.walkthroughRequired}
-          canEdit={canEdit}
-          onError={(m) => setNotice({ tone: "err", text: m })}
-        />
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">You’re in</p>
-            <SyncPill
-              pending={queue.pending}
-              rejected={queue.rejected}
-              online={queue.online}
-              flushing={queue.flushing}
-              onFlush={() => void queue.flush()}
-              onShowRejected={() => document.getElementById("capture-feed")?.scrollIntoView({ behavior: "smooth" })}
-            />
-          </div>
-          <AreaChips projectId={projectId} areas={areas} areaId={areaId} onSelect={setAreaId} onAdded={addArea} canEdit={canEdit} />
-        </div>
-      </div>
-
       {canEdit ? (
         <div className="space-y-3">
-          <CaptureCard href={captureHref(projectId, "dictate", walkthroughId)} icon={Mic} title="Dictate Work" body="Speak your observations and required work" />
+          <CaptureCard href={captureHref(projectId, "dictate", walkthroughId)} icon={Mic} title="Dictate Work" body="Speak your observations and required work" image="/photos/worker-tablet.jpg" />
           <CaptureCard
             onClick={camera.open}
             icon={camera.uploading ? Loader2 : Camera}
             spin={camera.uploading}
             title="Take Photos"
+            image="/photos/drywall-room.jpg"
             body={camera.uploading ? "Uploading…" : "Capture conditions, issues and progress"}
           />
           {camera.input}
-          <CaptureCard href={captureHref(projectId, "measure", walkthroughId)} icon={Ruler} title="Add Measurements" body="Record dimensions, areas and quantities" />
-          <CaptureCard href={props.manualItemHref} icon={ClipboardPlus} title="Add Item Manually" body="Enter details, notes and specifications" />
+          <CaptureCard href={captureHref(projectId, "measure", walkthroughId)} icon={Ruler} title="Add Measurements" body="Record dimensions, areas and quantities" image="/photos/tape-measure.jpg" />
+          <CaptureCard href={props.manualItemHref} icon={ClipboardPlus} title="Add Item Manually" body="Enter details, notes and specifications" image="/photos/pipes.jpg" />
 
           <div className="grid grid-cols-2 gap-2 pt-1">
             <Button variant="secondary" size="lg" onClick={() => setNoteOpen((v) => !v)}>
@@ -209,6 +184,32 @@ export function CaptureHub(props: CaptureHubProps) {
         <p className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-muted">You have view-only access to this project. Ask an admin for member access to capture.</p>
       )}
 
+      {/* Context: walkthrough + area */}
+      <div className="space-y-3">
+        <WalkthroughSelect
+          projectId={projectId}
+          walkthroughs={props.walkthroughs}
+          walkthroughId={walkthroughId}
+          required={props.walkthroughRequired}
+          canEdit={canEdit}
+          onError={(m) => setNotice({ tone: "err", text: m })}
+        />
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">You’re in</p>
+            <SyncPill
+              pending={queue.pending}
+              rejected={queue.rejected}
+              online={queue.online}
+              flushing={queue.flushing}
+              onFlush={() => void queue.flush()}
+              onShowRejected={() => document.getElementById("capture-feed")?.scrollIntoView({ behavior: "smooth" })}
+            />
+          </div>
+          <AreaChips projectId={projectId} areas={areas} areaId={areaId} onSelect={setAreaId} onAdded={addArea} canEdit={canEdit} />
+        </div>
+      </div>
+
       <NoticeBar notice={notice} />
 
       <section id="capture-feed" aria-label="Recent captures">
@@ -233,19 +234,26 @@ export function CaptureHub(props: CaptureHubProps) {
 }
 
 /** Large mockup-style capture card: cyan outline icon, bold title, two-line description, chevron. */
-function CaptureCard({ href, onClick, icon: Icon, spin, title, body }: { href?: string; onClick?: () => void; icon: LucideIcon; spin?: boolean; title: string; body: string }) {
+function CaptureCard({ href, onClick, icon: Icon, spin, title, body, image }: { href?: string; onClick?: () => void; icon: LucideIcon; spin?: boolean; title: string; body: string; image?: string }) {
   const inner = (
     <>
+      {image ? (
+        <span aria-hidden className="absolute inset-y-0 right-0 w-[62%]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={image} alt="" className="size-full object-cover" />
+          <span className="absolute inset-0 bg-gradient-to-r from-surface via-surface/60 to-surface/0" />
+        </span>
+      ) : null}
       <span className="relative flex min-w-0 flex-1 flex-col gap-2">
         <Icon className={spin ? "size-9 animate-spin text-brand" : "size-9 text-brand"} strokeWidth={1.75} aria-hidden />
         <span className="text-xl font-bold tracking-tight text-text">{title}</span>
-        <span className="line-clamp-2 max-w-[15rem] text-sm leading-snug text-muted">{body}</span>
+        <span className="line-clamp-2 max-w-[11rem] text-sm leading-snug text-text/80">{body}</span>
       </span>
-      <ChevronRight className="relative size-6 shrink-0 self-end text-muted" aria-hidden />
+      <ChevronRight className="relative size-6 shrink-0 self-end text-white drop-shadow" aria-hidden />
     </>
   );
   const cls =
-    "hero-backdrop flex min-h-32 w-full items-stretch gap-3 overflow-hidden rounded-2xl border border-border p-4 text-left shadow-card transition-colors hover:border-brand/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99]";
+    "relative flex min-h-32 w-full items-stretch bg-surface gap-3 overflow-hidden rounded-2xl border border-border p-4 text-left shadow-card transition-colors hover:border-brand/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99]";
   return href ? (
     <Link href={href} className={cls}>
       {inner}

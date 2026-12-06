@@ -79,7 +79,7 @@ export function CompanyForm({ values: v, canEdit }: { values: CompanyValues; can
       </fieldset>
 
       {canEdit && (
-        <div className="sticky bottom-20 z-10 space-y-3 lg:static">
+        <div className="sticky bottom-[var(--nav-offset)] z-10 space-y-3 lg:static">
           <FormError message={state && !state.ok ? state.error : null} />
           <div className="flex items-center gap-3">
             <Button type="submit" size="lg" className="shadow-pop lg:shadow-card" disabled={pending}>{pending ? "Saving…" : "Save company profile"}</Button>

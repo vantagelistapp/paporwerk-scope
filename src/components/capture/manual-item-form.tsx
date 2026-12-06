@@ -85,7 +85,7 @@ export function ManualItemForm({ projectId, areas }: { projectId: string; areas:
       <Field label="Notes (optional)" htmlFor="mi-notes">
         <Textarea id="mi-notes" name="notes" rows={2} maxLength={4000} />
       </Field>
-      <div className="sticky bottom-20 z-10 pt-1 lg:static">
+      <div className="sticky bottom-[var(--nav-offset)] z-10 pt-1 lg:static">
         <Button type="submit" size="xl" className="w-full" disabled={pending}>
           {pending ? <Loader2 className="size-5 animate-spin" /> : <Plus className="size-5" />}
           {pending ? "Adding…" : "Add Item"}

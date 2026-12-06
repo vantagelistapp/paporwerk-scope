@@ -240,7 +240,7 @@ export function PhotoGallery({ projectId, photos, areas, filters, totalCount, ca
       ))}
 
       {selecting && selected.size ? (
-        <div className="fixed inset-x-0 bottom-20 z-40 px-3 lg:bottom-6 lg:left-auto lg:right-8 lg:w-[640px] lg:px-0">
+        <div className="fixed inset-x-0 bottom-[var(--nav-offset)] z-40 px-3 lg:bottom-6 lg:left-auto lg:right-8 lg:w-[640px] lg:px-0">
           <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-3 shadow-lg sm:flex-row sm:items-center">
             <p className="shrink-0 text-sm font-medium">{selected.size} selected</p>
             <Select aria-label="Set area" value={bulkArea} onChange={(e) => setBulkArea(e.target.value)} className="h-11">

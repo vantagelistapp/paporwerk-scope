@@ -109,7 +109,7 @@ function ItemsTab({ base, items, areaOrder, editable }: { base: string; items: S
       )}
 
       {editable && (
-        <div className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 mt-5 lg:bottom-6">
+        <div className="sticky bottom-[var(--nav-offset)] z-20 mt-5 lg:bottom-6">
           <LinkButton href={`${base}/scope/new`} size="lg" className="w-full rounded-2xl">
             <Plus className="size-5" strokeWidth={2.5} /> Add Item
           </LinkButton>

@@ -54,7 +54,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           <p className="mt-0.5 text-[16px] text-muted">Ready to document some work?</p>
         </header>
 
-        {/* Hero: the user's own latest cover photo, or the blueprint backdrop. Never stock imagery. */}
+        {/* Hero: the user's own latest cover photo, or the brand framing photo. */}
         <div className="relative overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
           {coverUrl ? (
             <div className="relative h-40 sm:h-48">
@@ -63,7 +63,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-bg/10 to-transparent" />
             </div>
           ) : (
-            <div className="hero-backdrop h-40 sm:h-48" aria-hidden />
+            <div className="relative h-40 sm:h-48" aria-hidden>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/photos/framing-sunset.jpg" alt="" className="absolute inset-0 size-full object-cover object-[60%_45%]" />
+              <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-bg/10 to-transparent" />
+            </div>
           )}
           <div className="relative -mt-16 p-3">
             {editable ? (

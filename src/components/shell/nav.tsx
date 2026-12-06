@@ -18,10 +18,19 @@ function isActive(path: string, href: string, exact?: boolean) {
 }
 
 /** Mobile bottom navigation. Capture is always one tap away. */
+/**
+ * Task screens (new project, anything inside a project, a report) are full-screen flows in the
+ * mockup with their own back/close bar, so the tab bar only shows on the top-level screens.
+ */
+export function hidesBottomNav(path: string) {
+  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || path.startsWith("/app/capture");
+}
+
 export function BottomNav() {
   const path = usePathname();
+  if (hidesBottomNav(path)) return null;
   return (
-    <nav aria-label="Primary" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg/95 backdrop-blur pb-safe lg:hidden">
+    <nav data-bottom-nav aria-label="Primary" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg/95 backdrop-blur pb-safe lg:hidden">
       <ul className="mx-auto grid max-w-lg grid-cols-5">
         {items.map((it) => {
           const active = isActive(path, it.href, "exact" in it ? it.exact : false);

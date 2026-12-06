@@ -8,7 +8,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-bg/90 backdrop-blur supports-[backdrop-filter]:bg-bg/80">
       <div className="relative mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-        <Link href="/" aria-label="PAPORWERK Scope home" className="rounded-lg">
+        <Link href="/about" aria-label="PAPORWERK Scope home" className="rounded-lg">
           <Logo />
         </Link>
         <nav aria-label="Main" className="hidden lg:block">

@@ -143,3 +143,8 @@ body {
   mask-image: linear-gradient(180deg, black 0%, transparent 85%);
   pointer-events: none;
 }
+
+/* Space reserved under sticky footers: the tab bar's height when it is shown, else a small gap. */
+:root { --nav-offset: max(0.75rem, env(safe-area-inset-bottom)); }
+body:has([data-bottom-nav]) { --nav-offset: calc(5rem + env(safe-area-inset-bottom)); }
+@media (min-width: 1024px) { body:has([data-bottom-nav]) { --nav-offset: 1.5rem; } }

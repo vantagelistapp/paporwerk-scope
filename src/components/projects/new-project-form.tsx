@@ -87,20 +87,19 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
         <button
           type="button"
           onClick={() => coverInput.current?.click()}
-          className={cn("relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden border-y border-border sm:rounded-2xl sm:border", !cover && "hero-backdrop")}
+          className={cn("relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden border-y border-border sm:rounded-2xl sm:border")}
           aria-label={cover ? "Change cover photo" : "Add a cover photo"}
         >
           {cover ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={cover.url} alt="Cover photo preview" className="absolute inset-0 size-full object-cover" />
           ) : (
-            <span className="relative flex flex-col items-center gap-2 text-muted">
-              <span className="flex size-14 items-center justify-center rounded-full border border-brand/40 bg-surface/70 text-brand">
-                <ImagePlus className="size-7" />
-              </span>
-              <span className="text-sm font-medium">Add a cover photo</span>
-              <span className="text-xs text-subtle">Optional — take one or choose from your library</span>
-            </span>
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/photos/framing-sunset.jpg" alt="" aria-hidden className="absolute inset-0 size-full object-cover object-[60%_45%]" />
+              <span className="absolute inset-0 bg-gradient-to-t from-bg/60 via-transparent to-transparent" />
+              <span className="absolute bottom-3 left-3 rounded-lg bg-black/55 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur">Tap to add your cover photo</span>
+            </>
           )}
           <span className="absolute right-3 bottom-3 flex size-11 items-center justify-center rounded-xl bg-black/55 text-white backdrop-blur">
             <Camera className="size-5" />
@@ -143,7 +142,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
         <Textarea id="np-notes" name="notes" rows={3} maxLength={8000} placeholder="e.g. Full interior remodel, phase 1…" />
       </Field>
 
-      <div className="sticky bottom-20 z-10 pt-1 lg:static">
+      <div className="sticky bottom-[var(--nav-offset)] z-10 pt-1 lg:static">
         <Button type="submit" size="xl" variant="primary" className="w-full" disabled={busy}>
           {busy ? <Loader2 className="size-5 animate-spin" /> : null}
           {busy ? coverStatus ?? "Creating…" : "Create Project"}
