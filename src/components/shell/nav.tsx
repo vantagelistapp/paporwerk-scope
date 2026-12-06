@@ -1,16 +1,16 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, FolderKanban, FileText, Menu, Plus, Building2 } from "lucide-react";
+import { Home, Folder, FileText, LayoutGrid, Plus, Building2 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Logo } from "@/components/brand/logo";
 
 const items = [
   { href: "/app", label: "Home", icon: Home, exact: true },
-  { href: "/app/projects", label: "Projects", icon: FolderKanban },
+  { href: "/app/projects", label: "Projects", icon: Folder },
   { href: "/app/capture", label: "Capture", icon: Plus, capture: true },
-  { href: "/app/documents", label: "Documents", icon: FileText },
-  { href: "/app/more", label: "More", icon: Menu },
+  { href: "/app/documents", label: "Reports", icon: FileText },
+  { href: "/app/more", label: "More", icon: LayoutGrid },
 ] as const;
 
 function isActive(path: string, href: string, exact?: boolean) {
@@ -21,7 +21,7 @@ function isActive(path: string, href: string, exact?: boolean) {
 export function BottomNav() {
   const path = usePathname();
   return (
-    <nav aria-label="Primary" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 backdrop-blur pb-safe lg:hidden">
+    <nav aria-label="Primary" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg/95 backdrop-blur pb-safe lg:hidden">
       <ul className="mx-auto grid max-w-lg grid-cols-5">
         {items.map((it) => {
           const active = isActive(path, it.href, "exact" in it ? it.exact : false);
@@ -29,8 +29,8 @@ export function BottomNav() {
           if ("capture" in it) {
             return (
               <li key={it.href} className="flex justify-center">
-                <Link href={it.href} aria-label="Capture" className="-mt-5 flex size-15 flex-col items-center justify-center rounded-2xl bg-accent text-white shadow-pop ring-4 ring-bg active:scale-95 transition">
-                  <Icon className="size-7" strokeWidth={2.5} />
+                <Link href={it.href} aria-label="Capture" className="-mt-6 flex size-16 flex-col items-center justify-center rounded-full bg-brand bg-cta text-brand-fg shadow-glow ring-[5px] ring-bg active:scale-95 transition">
+                  <Icon className="size-8" strokeWidth={2.4} />
                 </Link>
               </li>
             );
@@ -49,7 +49,7 @@ export function BottomNav() {
   );
 }
 
-const sideExtra = [{ href: "/app/properties", label: "Properties", icon: Building2 }];
+const sideExtra = [{ href: "/app/properties", label: "Clients & Sites", icon: Building2 }];
 
 export function SideNav({ orgName, userName }: { orgName: string; userName: string }) {
   const path = usePathname();
@@ -57,7 +57,7 @@ export function SideNav({ orgName, userName }: { orgName: string; userName: stri
     <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-surface lg:flex">
       <div className="px-5 py-5"><Link href="/app"><Logo /></Link></div>
       <div className="px-3">
-        <Link href="/app/capture" className="mb-4 flex h-12 items-center justify-center gap-2 rounded-xl bg-accent font-semibold text-white shadow-card hover:brightness-95">
+        <Link href="/app/capture" className="mb-4 flex h-12 items-center justify-center gap-2 rounded-xl bg-brand bg-cta font-semibold text-brand-fg shadow-card hover:brightness-95">
           <Plus className="size-5" strokeWidth={2.5} /> Capture
         </Link>
       </div>

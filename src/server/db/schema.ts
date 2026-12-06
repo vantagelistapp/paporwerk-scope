@@ -185,6 +185,8 @@ export const projects = pgTable(
     status: text("status").notNull().default("active"), // draft | active | completed | archived
     description: text("description"),
     organizeBy: text("organize_by").notNull().default("area"), // area | trade | sequence
+    coverPhotoId: uuid("cover_photo_id"), // optional project cover image (a photos row in this project)
+    notes: text("notes"), // free-form project notes
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

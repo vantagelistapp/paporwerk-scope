@@ -10,7 +10,7 @@ const subscribe = (fn: () => void) => {
   window.addEventListener("storage", fn);
   return () => { listeners.delete(fn); window.removeEventListener("storage", fn); };
 };
-const read = (): T => (localStorage.getItem("scope-theme") as T) || "system";
+const read = (): T => (localStorage.getItem("scope-theme") as T) || "dark";
 
 export function applyTheme(t: T) {
   localStorage.setItem("scope-theme", t);
@@ -19,7 +19,7 @@ export function applyTheme(t: T) {
   document.documentElement.classList.toggle("dark", d);
 }
 export function ThemeToggle() {
-  const t = useSyncExternalStore(subscribe, read, () => "system" as T);
+  const t = useSyncExternalStore(subscribe, read, () => "dark" as T);
   const opts: { v: T; label: string; Icon: typeof Sun }[] = [
     { v: "light", label: "Light", Icon: Sun },
     { v: "dark", label: "Dark", Icon: Moon },

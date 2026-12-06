@@ -4,61 +4,65 @@
 
 /* PAPORWERK Scope design tokens. Light is default; .dark on <html> switches. */
 :root {
-  --bg: #f6f5f2;
+  /* Light theme (secondary). */
+  --bg: #f3f6f8;
   --surface: #ffffff;
-  --surface-2: #f0eee9;
-  --surface-3: #e7e4dd;
-  --border: #dcd8cf;
-  --border-strong: #c3bdb0;
-  --text: #17191c;
-  --muted: #5c6168;
-  --subtle: #8a8f96;
-  --brand: #1f3a5f;
-  --brand-hover: #17304f;
+  --surface-2: #eef2f5;
+  --surface-3: #e2e8ed;
+  --border: #d5dde3;
+  --border-strong: #b9c5ce;
+  --text: #0e1418;
+  --muted: #55636d;
+  --subtle: #84929c;
+  --brand: #0b9fb4;
+  --brand-hover: #0a8ea1;
   --brand-fg: #ffffff;
-  --brand-soft: #e3e9f2;
-  --accent: #d9822b;
-  --accent-soft: #fbeedf;
-  --success: #1f7a4d;
-  --success-soft: #e1f2e8;
-  --warning: #9a6200;
+  --brand-soft: #dcf5f9;
+  --accent: #0b9fb4;
+  --accent-soft: #dcf5f9;
+  --success: #1f8a52;
+  --success-soft: #def3e7;
+  --warning: #a66700;
   --warning-soft: #fdf1d8;
-  --danger: #b42318;
+  --danger: #c0392b;
   --danger-soft: #fde8e6;
   --info: #2160b8;
   --info-soft: #e4eefb;
-  --ring: #3b6fb6;
-  --shadow: 0 1px 2px rgb(23 25 28 / 0.06), 0 1px 1px rgb(23 25 28 / 0.04);
-  --shadow-lg: 0 10px 30px -10px rgb(23 25 28 / 0.25);
+  --ring: #0b9fb4;
+  --shadow: 0 1px 2px rgb(14 20 24 / 0.06), 0 1px 1px rgb(14 20 24 / 0.04);
+  --shadow-lg: 0 12px 32px -12px rgb(14 20 24 / 0.3);
+  --glow: 0 0 0 1px rgb(11 159 180 / 0.25), 0 8px 24px -8px rgb(11 159 180 / 0.45);
   color-scheme: light;
 }
+/* Dark theme (default) — PAPORWERK Scope field UI: near-black slate + cyan. */
 .dark {
-  --bg: #0e1013;
-  --surface: #16191d;
-  --surface-2: #1d2126;
-  --surface-3: #262b31;
-  --border: #2b3037;
-  --border-strong: #3a4049;
-  --text: #eceef0;
-  --muted: #a3a9b1;
-  --subtle: #747b84;
-  --brand: #7fa7dc;
-  --brand-hover: #96b8e5;
-  --brand-fg: #0b1420;
-  --brand-soft: #1b2738;
-  --accent: #eaa15a;
-  --accent-soft: #33261a;
-  --success: #4cc38a;
-  --success-soft: #15291f;
-  --warning: #e3b341;
-  --warning-soft: #2c2412;
-  --danger: #f2766b;
-  --danger-soft: #331816;
+  --bg: #090d10;
+  --surface: #11171b;
+  --surface-2: #172026;
+  --surface-3: #1e2930;
+  --border: #243039;
+  --border-strong: #33424d;
+  --text: #eaf1f4;
+  --muted: #9aa8b1;
+  --subtle: #6d7b85;
+  --brand: #22d3e6;
+  --brand-hover: #4ddff0;
+  --brand-fg: #031a1f;
+  --brand-soft: #0d2a31;
+  --accent: #22d3e6;
+  --accent-soft: #0d2a31;
+  --success: #34d27b;
+  --success-soft: #11291c;
+  --warning: #f5b840;
+  --warning-soft: #2d2410;
+  --danger: #ff6b5e;
+  --danger-soft: #331715;
   --info: #7fb0f0;
-  --info-soft: #172436;
-  --ring: #7fa7dc;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 10px 30px -10px rgb(0 0 0 / 0.6);
+  --info-soft: #152234;
+  --ring: #22d3e6;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 14px 34px -12px rgb(0 0 0 / 0.75);
+  --glow: 0 0 0 1px rgb(34 211 230 / 0.35), 0 10px 30px -8px rgb(34 211 230 / 0.55);
   color-scheme: dark;
 }
 
@@ -91,6 +95,7 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);
+  --shadow-glow: var(--glow);
 }
 
 html {
@@ -114,4 +119,27 @@ body {
   .no-print {
     display: none !important;
   }
+}
+
+/* Cyan primary surfaces (buttons, CTAs) use a subtle vertical gradient like the mockup. */
+.bg-cta {
+  background-image: linear-gradient(180deg, color-mix(in oklab, var(--brand) 88%, white) 0%, var(--brand) 55%, color-mix(in oklab, var(--brand) 85%, black) 100%);
+}
+/* Atmospheric backdrop for hero areas: no photography, just light + blueprint grid. */
+.hero-backdrop {
+  background:
+    radial-gradient(120% 80% at 80% 0%, color-mix(in oklab, var(--brand) 22%, transparent) 0%, transparent 60%),
+    linear-gradient(180deg, color-mix(in oklab, var(--surface-3) 70%, transparent), var(--bg));
+  position: relative;
+}
+.hero-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(color-mix(in oklab, var(--brand) 9%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in oklab, var(--brand) 9%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(180deg, black 0%, transparent 85%);
+  pointer-events: none;
 }

@@ -7,9 +7,9 @@ type Size = "sm" | "md" | "lg" | "xl";
 const base =
   "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none select-none whitespace-nowrap";
 const variants: Record<Variant, string> = {
-  primary: "bg-brand text-brand-fg hover:bg-brand-hover shadow-card",
-  accent: "bg-accent text-white hover:brightness-95 shadow-card",
-  secondary: "bg-surface text-text border border-border hover:bg-surface-2 shadow-card",
+  primary: "bg-brand bg-cta text-brand-fg font-semibold hover:brightness-110 shadow-glow",
+  accent: "bg-brand bg-cta text-brand-fg font-semibold hover:brightness-110 shadow-glow",
+  secondary: "bg-surface-2 text-text border border-border hover:bg-surface-3",
   ghost: "text-text hover:bg-surface-2",
   danger: "bg-danger text-white hover:brightness-95",
 };
