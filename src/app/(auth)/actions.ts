@@ -1,4 +1,5 @@
 "use server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authenticate, registerAccount } from "@/server/services/accounts";
 import { createSession, destroySession, clientIp } from "@/server/auth/session";
@@ -8,6 +9,7 @@ import { env } from "@/server/env";
 import { AppError } from "@/server/errors";
 import { audit } from "@/server/audit";
 import { safeNext } from "@/server/auth/redirect";
+import { clearFlowCookieOptions, FLOW_COOKIE } from "@/server/auth/oauth/flow-state";
 
 export async function loginAction(_: unknown, fd: FormData): Promise<ActionResult> {
   const ip = (await clientIp()) ?? "unknown";
@@ -46,5 +48,7 @@ export async function registerAction(_: unknown, fd: FormData): Promise<ActionRe
 
 export async function logoutAction() {
   await destroySession();
+  // Drop any pending Sign in with Apple/Google transaction (e.g. a half-finished "Connect").
+  (await cookies()).set(FLOW_COOKIE, "", clearFlowCookieOptions());
   redirect("/login");
 }

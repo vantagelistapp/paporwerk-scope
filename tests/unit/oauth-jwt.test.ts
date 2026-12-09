@@ -100,6 +100,54 @@ describe("id_token verification (node:crypto + JWKS)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
     expect(await reason(verifyIdToken(signJwt({ alg: "RS256", kid: "rsa1" }, good, rsa.privateKey), opts))).toBe("jwks");
   });
+  it("keeps serving stale cached keys when a refresh fails (stale-if-error)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const t = signJwt({ alg: "RS256", kid: "rsa1" }, good, rsa.privateKey);
+      const o = { ...opts, now: Date.now() }; // token claims are checked against the real "now"
+      await verifyIdToken(t, o);
+      const down = vi.fn(async () => new Response("down", { status: 503 }));
+      vi.stubGlobal("fetch", down);
+      vi.setSystemTime(Date.now() + 2 * 60 * 60e3); // cache expired (TTL 1h)
+      expect((await verifyIdToken(t, o)).sub).toBe("user-sub-1");
+      expect(down).toHaveBeenCalledTimes(1);
+      expect((await verifyIdToken(t, o)).sub).toBe("user-sub-1"); // within cooldown: no refetch
+      expect(down).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 25 * 60 * 60e3); // beyond the max-stale window: give up
+      expect(await reason(verifyIdToken(t, o))).toBe("jwks");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("refetches once on an unknown kid (key rotation), with a cooldown", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await verifyIdToken(signJwt({ alg: "RS256", kid: "rsa1" }, good, rsa.privateKey), opts);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const rotated = { keys: [...jwks.keys, { ...rsaOther.publicKey.export({ format: "jwk" }), kid: "rsa2", use: "sig", alg: "RS256" }] };
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify(rotated), { status: 200 }));
+      const t2 = signJwt({ alg: "RS256", kid: "rsa2" }, good, rsaOther.privateKey);
+      // Just fetched: the cooldown blocks an immediate refetch.
+      expect(await reason(verifyIdToken(t2, opts))).toBe("kid");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 2 * 60e3);
+      expect((await verifyIdToken(t2, opts)).sub).toBe("user-sub-1");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // Another unknown kid right after: no amplification.
+      expect(await reason(verifyIdToken(signJwt({ alg: "RS256", kid: "nope" }, good, rsa.privateKey), opts))).toBe("kid");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("without a kid, tries every key of the right type", async () => {
+    const many = { keys: [{ ...rsaOther.publicKey.export({ format: "jwk" }), kid: "x", use: "sig" }, ...jwks.keys] };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(many), { status: 200 })));
+    expect((await verifyIdToken(signJwt({ alg: "RS256" }, good, rsa.privateKey), opts)).sub).toBe("user-sub-1");
+    expect((await verifyIdToken(signJwt({ alg: "ES256" }, good, ec.privateKey), opts)).sub).toBe("user-sub-1");
+    const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    expect(await reason(verifyIdToken(signJwt({ alg: "RS256" }, good, stranger.privateKey), opts))).toBe("signature");
+  });
   it("normalises email_verified (Google boolean, Apple string)", () => {
     expect([emailVerifiedClaim(true), emailVerifiedClaim("true"), emailVerifiedClaim("false"), emailVerifiedClaim(undefined)]).toEqual([true, true, false, false]);
   });
@@ -211,6 +259,9 @@ describe("flow cookie, redirects, messages", () => {
     expect(oauthErrorMessage("registration_closed", "google")!.text).toMatch(/closed/);
     expect(oauthErrorMessage("email_unverified", "google")!.text).toMatch(/Google/);
     expect(oauthErrorMessage("weird", null)!.text).toMatch(/couldn't complete/);
+    expect(oauthErrorMessage("link_required", "google")!.text).toMatch(/already exists.*password.*connect Google from Account → Sign-in methods/);
+    expect(oauthErrorMessage("signup_rate_limited", "apple")!.text).toMatch(/Too many sign-ups/);
+    expect(oauthErrorMessage("link_expired", "apple")!.text).toMatch(/Sign in and try again/);
     expect(oauthErrorMessage(undefined)).toBeNull();
   });
 });

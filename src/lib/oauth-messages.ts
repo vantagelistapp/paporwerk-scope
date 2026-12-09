@@ -12,6 +12,12 @@ export function oauthErrorMessage(code: string | undefined | null, providerRaw?:
       return { tone: "error", text: `${p} hasn't verified your email address yet. Verify it with ${p}, or create an account with email and password.` };
     case "account_exists":
       return { tone: "error", text: `An account with this email already exists. Sign in with your password, then connect ${p} under More → Account.` };
+    case "link_required":
+      return { tone: "error", text: `An account with this email already exists. Sign in with your password, then connect ${p} from Account → Sign-in methods.` };
+    case "signup_rate_limited":
+      return { tone: "error", text: "Too many sign-ups from this network. Try again later." };
+    case "link_expired":
+      return { tone: "error", text: `Your session ended before ${p} was connected. Sign in and try again.` };
     case "registration_closed":
       return { tone: "error", text: "New sign-ups are closed right now. If your company already uses PAPORWERK Scope, ask an admin to invite you." };
     case "no_email":

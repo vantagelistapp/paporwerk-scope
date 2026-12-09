@@ -32,6 +32,12 @@ export interface FlowState {
   from: "login" | "register" | "welcome" | "account";
   /** Set when an already signed-in user is connecting a provider from Account settings. */
   linkUserId?: string;
+  /**
+   * sha256 of the session token that started the link (= sessions.id). The callback requires that
+   * session to still exist, be unexpired and belong to linkUserId, so a pending "Connect" can't
+   * outlive a logout. Works without the session cookie (Apple's cross-site POST).
+   */
+  linkSessionId?: string;
   exp: number;
 }
 
@@ -60,4 +66,9 @@ export function unsealFlow(raw: string | undefined | null, nowMs = Date.now()): 
 export function flowCookieOptions() {
   const secure = env().APP_URL.startsWith("https://") || process.env.NODE_ENV === "production" || /^http:\/\/localhost(:|\/|$)/.test(env().APP_URL);
   return { httpOnly: true, secure, sameSite: secure ? ("none" as const) : ("lax" as const), path: FLOW_COOKIE_PATH, maxAge: FLOW_TTL_SEC };
+}
+
+/** Options that delete the flow cookie (same path/attributes it was set with). */
+export function clearFlowCookieOptions() {
+  return { ...flowCookieOptions(), maxAge: 0 };
 }

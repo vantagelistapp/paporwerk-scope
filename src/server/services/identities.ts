@@ -1,11 +1,12 @@
 import "server-only";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
-import { sessions, userIdentities, users } from "@/server/db/schema";
+import { memberships, sessions, userIdentities, users } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { audit } from "@/server/audit";
 import { hashPassword } from "@/server/auth/crypto";
+import { rateLimit } from "@/server/auth/rate-limit";
 import { invalid, notFound } from "@/server/errors";
 import type { OAuthProfile, OAuthProviderId } from "@/server/auth/oauth/providers";
 import { createUserWithOrg, primaryOrgId } from "./accounts";
@@ -19,7 +20,8 @@ import { createUserWithOrg, primaryOrgId } from "./accounts";
 
 /** Machine-readable reasons, mapped to friendly banners on /login and /app/more/account. */
 export type OAuthErrorCode =
-  | "no_email" | "email_unverified" | "account_exists" | "registration_closed" | "no_org" | "identity_in_use" | "already_linked";
+  | "no_email" | "email_unverified" | "account_exists" | "link_required" | "registration_closed" | "signup_rate_limited"
+  | "no_org" | "identity_in_use" | "already_linked";
 
 export class OAuthSignInError extends Error {
   constructor(public code: OAuthErrorCode, message: string) {
@@ -32,12 +34,24 @@ export interface OAuthSignInResult { userId: string; orgId: string; created: boo
 const findIdentity = async (provider: OAuthProviderId, subject: string) =>
   (await db.select().from(userIdentities).where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, subject))).limit(1))[0];
 
-/** Insert (provider, subject) for a user; tolerates a concurrent duplicate callback for the same user. */
-async function insertIdentity(userId: string, p: OAuthProfile) {
-  await db.insert(userIdentities).values({ userId, provider: p.provider, subject: p.subject, email: p.email, lastLoginAt: new Date() }).onConflictDoNothing();
-  const row = await findIdentity(p.provider, p.subject);
-  if (!row || row.userId !== userId) throw new OAuthSignInError("identity_in_use", "That account is already connected to a different PAPORWERK Scope user.");
-  return row;
+/**
+ * Attach (provider, subject) to a user, atomically enforcing "one identity per provider per user".
+ * The user row is locked FOR UPDATE, so two concurrent callbacks for the same user can't both pass
+ * the per-provider check. Idempotent for a duplicate callback with the same (provider, subject).
+ */
+async function attachIdentity(userId: string, p: OAuthProfile) {
+  return db.transaction(async (tx) => {
+    const [u] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update").limit(1);
+    if (!u) throw notFound("User");
+    const mine = await tx.select().from(userIdentities).where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, p.provider)));
+    const same = mine.find((r) => r.subject === p.subject);
+    if (same) return same;
+    if (mine.length) throw new OAuthSignInError("already_linked", "A different account from this provider is already connected. Disconnect it first.");
+    await tx.insert(userIdentities).values({ userId, provider: p.provider, subject: p.subject, email: p.email, lastLoginAt: new Date() }).onConflictDoNothing();
+    const [row] = await tx.select().from(userIdentities).where(and(eq(userIdentities.provider, p.provider), eq(userIdentities.subject, p.subject))).limit(1);
+    if (!row || row.userId !== userId) throw new OAuthSignInError("identity_in_use", "That account is already connected to a different PAPORWERK Scope user.");
+    return row;
+  });
 }
 
 function normalizeProfile(p: OAuthProfile): OAuthProfile {
@@ -57,9 +71,15 @@ function displayName(p: OAuthProfile): string {
 /**
  * Linking rules (in order):
  *  1. Known (provider, subject) → sign in as that user.
- *  2. A user with the same email exists AND the provider says the email is verified → link, sign in.
- *     (Unverified match → refuse; otherwise anyone could claim an account by typing its email at the provider.)
- *  3. Otherwise create user + org (needs REGISTRATION_OPEN and a verified email).
+ *  2. A user with the same email exists AND the provider says the email is verified:
+ *     - the existing account's email is verified (e.g. it was created via Apple/Google) → link, sign in;
+ *     - it has a password but its email was never verified → refuse with "link_required". This app has
+ *       no email verification, so that is every password account: auto-linking would hand the account
+ *       to whoever controls the provider email, and wiping the password would lock out its owner.
+ *       The owner signs in with their password and connects the provider from Account settings.
+ *     (Unverified provider email → refuse; otherwise anyone could claim an account by typing its email at the provider.)
+ *  3. Otherwise create user + org (needs REGISTRATION_OPEN, a verified email, and the same per-IP
+ *     sign-up limit as the email/password form).
  */
 export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrationOpen: boolean; ip?: string | null }): Promise<OAuthSignInResult> {
   const p = normalizeProfile(input);
@@ -77,16 +97,11 @@ export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrati
 
   if (existing) {
     if (!p.emailVerified) throw new OAuthSignInError("account_exists", "An account with this email already exists, and the provider hasn't verified the address.");
+    if (existing.passwordHash && !existing.emailVerifiedAt)
+      throw new OAuthSignInError("link_required", "An account with this email already exists. Sign in with your password, then connect the provider from Account settings.");
     const orgId = await primaryOrgId(existing.id);
     if (!orgId) throw new OAuthSignInError("no_org", "This account has no organization.");
-    await insertIdentity(existing.id, p);
-    if (!existing.emailVerifiedAt) {
-      // The address was never proven by whoever created this password account. The provider has now
-      // proven it, so the verified owner takes over: drop the unverified password and its sessions
-      // (blocks pre-registration account squatting). The owner can set a new password later.
-      await db.update(users).set({ emailVerifiedAt: new Date(), passwordHash: null, updatedAt: new Date() }).where(eq(users.id, existing.id));
-      await db.delete(sessions).where(eq(sessions.userId, existing.id));
-    }
+    await attachIdentity(existing.id, p);
     const ctx = { orgId, userId: existing.id, ip: opts.ip };
     await audit(ctx, "auth.oauth_link", { type: "user", id: existing.id }, { provider: p.provider, via: "verified_email" });
     await audit(ctx, "auth.oauth_login", { type: "user", id: existing.id }, { provider: p.provider });
@@ -95,13 +110,17 @@ export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrati
 
   if (!opts.registrationOpen) throw new OAuthSignInError("registration_closed", "Registration is currently closed.");
   if (!p.emailVerified) throw new OAuthSignInError("email_unverified", "The provider hasn't verified this email address.");
+  // Same per-IP sign-up limit as registerAction (only a NEW account counts against it). The HTTP
+  // callback always passes `ip` (null → "unknown"); omitting it is for internal/test callers only.
+  if (opts.ip !== undefined && !(await rateLimit(`register:${opts.ip ?? "unknown"}`, 5, 60 * 60e3)))
+    throw new OAuthSignInError("signup_rate_limited", "Too many sign-ups from this network. Try again later.");
   const name = displayName(p);
   const { userId, orgId } = await createUserWithOrg({
     name, email: p.email, passwordHash: null, emailVerified: true,
     companyName: `${name === "New user" ? "My" : `${name}'s`} company`.slice(0, 160),
     auditMeta: { via: p.provider },
   });
-  await insertIdentity(userId, p);
+  await attachIdentity(userId, p);
   const ctx = { orgId, userId, ip: opts.ip };
   await audit(ctx, "auth.oauth_link", { type: "user", id: userId }, { provider: p.provider, via: "signup" });
   await audit(ctx, "auth.oauth_login", { type: "user", id: userId }, { provider: p.provider, created: true });
@@ -117,11 +136,24 @@ export async function linkIdentity(ctx: Pick<OrgContext, "orgId" | "userId" | "i
   const known = await findIdentity(p.provider, p.subject);
   if (known && known.userId !== ctx.userId) throw new OAuthSignInError("identity_in_use", "That account is already connected to a different PAPORWERK Scope user.");
   if (known) return known;
-  const [same] = await db.select({ id: userIdentities.id }).from(userIdentities).where(and(eq(userIdentities.userId, ctx.userId), eq(userIdentities.provider, p.provider))).limit(1);
-  if (same) throw new OAuthSignInError("already_linked", "A different account from this provider is already connected. Disconnect it first.");
-  const row = await insertIdentity(ctx.userId, p);
+  const row = await attachIdentity(ctx.userId, p);
   await audit(ctx, "auth.oauth_link", { type: "user", id: ctx.userId }, { provider: p.provider, via: "account_settings" });
   return row;
+}
+
+/**
+ * The live session that started a "Connect provider" flow (sessionId = sha256 of its cookie token),
+ * or null once it has ended (logout, expiry, membership removed) or belongs to someone else.
+ */
+export async function linkingSession(userId: string | undefined, sessionId: string | undefined, now = new Date()) {
+  if (!userId || !sessionId) return null;
+  const [row] = await db
+    .select({ userId: sessions.userId, orgId: sessions.orgId })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.orgId, sessions.orgId)))
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId), gt(sessions.expiresAt, now)))
+    .limit(1);
+  return row ?? null;
 }
 
 export interface SignInMethods {
@@ -160,13 +192,26 @@ export const SetPasswordInput = z
   .object({ next: z.string().min(10, "Use at least 10 characters").max(200), confirm: z.string().max(200) })
   .refine((v) => v.next === v.confirm, { message: "Passwords don't match", path: ["confirm"] });
 
-/** For OAuth-only users: add a first password (no "current password" exists). Signs out other sessions. */
-export async function setInitialPassword(ctx: OrgContext, input: z.input<typeof SetPasswordInput>, keepSessionId?: string | null) {
+/** setInitialPassword needs a session that was created (i.e. signed in) this recently. */
+export const RECENT_AUTH_MS = 15 * 60e3;
+export const REAUTH_REQUIRED_MESSAGE =
+  "For your security, setting a password needs a fresh sign-in. Sign out, sign in again with Apple or Google, then set your password within 15 minutes.";
+
+/**
+ * For OAuth-only users: add a first password (no "current password" exists). There is nothing to
+ * re-type, so instead require recent authentication: the calling session (sha256 of its cookie
+ * token) must have been created within RECENT_AUTH_MS. Signs out other sessions.
+ */
+export async function setInitialPassword(ctx: OrgContext, input: z.input<typeof SetPasswordInput>, sessionId: string | null | undefined, nowMs = Date.now()) {
   const d = SetPasswordInput.parse(input);
+  if (!sessionId) throw invalid(REAUTH_REQUIRED_MESSAGE);
+  const [s] = await db.select({ createdAt: sessions.createdAt }).from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, ctx.userId), gt(sessions.expiresAt, new Date(nowMs)))).limit(1);
+  if (!s || nowMs - s.createdAt.getTime() > RECENT_AUTH_MS) throw invalid(REAUTH_REQUIRED_MESSAGE);
   const hash = await hashPassword(d.next);
   const updated = await db.update(users).set({ passwordHash: hash, updatedAt: new Date() })
     .where(and(eq(users.id, ctx.userId), sql`${users.passwordHash} is null`)).returning({ id: users.id });
   if (!updated[0]) throw invalid("Your account already has a password. Use “Change password” instead.");
-  await db.delete(sessions).where(keepSessionId ? and(eq(sessions.userId, ctx.userId), ne(sessions.id, keepSessionId)) : eq(sessions.userId, ctx.userId));
+  await db.delete(sessions).where(and(eq(sessions.userId, ctx.userId), ne(sessions.id, sessionId)));
   await audit(ctx, "user.password_set", { type: "user", id: ctx.userId });
 }

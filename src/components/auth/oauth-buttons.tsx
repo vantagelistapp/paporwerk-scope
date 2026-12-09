@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { CircleAlert, Info } from "lucide-react";
 import { cn } from "@/components/ui";
 import { AppleLogo, GoogleLogo } from "@/components/brand/provider-logos";
@@ -53,6 +54,12 @@ export function OAuthButtons({ providers, from, next, variant = "full", divider 
           </a>
         ))}
       </div>
+      {/* "Continue with …" can create an account, so state the terms where the click happens. */}
+      <p className="mt-3 text-center text-xs text-muted">
+        By continuing you agree to the{" "}
+        <Link href="/terms" className="underline underline-offset-2 hover:text-text">Terms</Link> and{" "}
+        <Link href="/privacy" className="underline underline-offset-2 hover:text-text">Privacy Policy</Link>.
+      </p>
     </div>
   );
 }

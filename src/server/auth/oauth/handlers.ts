@@ -1,20 +1,16 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
-import { eq } from "drizzle-orm";
-import { db } from "@/server/db";
-import { users } from "@/server/db/schema";
 import { env } from "@/server/env";
-import { clientIp, createSession, destroySession, getSession } from "@/server/auth/session";
+import { clientIp, createSession, destroySession, getSession, SESSION_COOKIE } from "@/server/auth/session";
 import { rateLimit } from "@/server/auth/rate-limit";
-import { safeEqual } from "@/server/auth/crypto";
+import { safeEqual, sha256 } from "@/server/auth/crypto";
 import { readFormDataLimited } from "@/server/auth/api";
 import { safeNext } from "@/server/auth/redirect";
-import { primaryOrgId } from "@/server/services/accounts";
-import { linkIdentity, OAuthSignInError, resolveOAuthSignIn } from "@/server/services/identities";
+import { linkIdentity, linkingSession, OAuthSignInError, resolveOAuthSignIn } from "@/server/services/identities";
 import { JwtError } from "./jwt";
 import { authorizeUrl, exchangeCode, isOAuthProvider, OAuthFlowError, providerConfig, type OAuthProviderId } from "./providers";
-import { FLOW_COOKIE, FLOW_COOKIE_PATH, flowCookieOptions, newFlow, sealFlow, unsealFlow, type FlowState } from "./flow-state";
+import { clearFlowCookieOptions, FLOW_COOKIE, flowCookieOptions, newFlow, sealFlow, unsealFlow, type FlowState } from "./flow-state";
 
 const abs = (path: string) => new URL(path, env().APP_URL.replace(/\/+$/, "") + "/");
 
@@ -46,12 +42,15 @@ export async function startOAuth(req: NextRequest, providerRaw: string): Promise
   if (!(await rateLimit(`oauth-start:${ip}`, 30, 15 * 60e3))) return errorRedirect(from, "rate_limited", providerRaw);
 
   let linkUserId: string | undefined;
+  let linkSessionId: string | undefined;
   if (linking) {
     const s = await getSession();
-    if (!s) return redirectTo("/login?next=/app/more/account");
+    const token = (await cookies()).get(SESSION_COOKIE)?.value;
+    if (!s || !token) return redirectTo("/login?next=/app/more/account");
     linkUserId = s.user.id;
+    linkSessionId = sha256(token);
   }
-  const flow = newFlow({ provider: cfg.id, next: safeNext(q.get("next")), from, linkUserId });
+  const flow = newFlow({ provider: cfg.id, next: safeNext(q.get("next")), from, linkUserId, linkSessionId });
   const res = NextResponse.redirect(authorizeUrl(cfg, flow), 302);
   res.headers.set("cache-control", "no-store");
   res.cookies.set(FLOW_COOKIE, sealFlow(flow), flowCookieOptions());
@@ -59,9 +58,12 @@ export async function startOAuth(req: NextRequest, providerRaw: string): Promise
 }
 
 /**
- * Apple's form_post lands here as a cross-site POST. If a browser withheld our SameSite=None
- * flow cookie anyway (old WebKit bugs, strict privacy settings), bounce the same fields back to
- * ourselves with a same-origin POST, which always carries first-party cookies. One hop max.
+ * Apple's form_post lands here as a cross-site POST. Browsers send our SameSite=None flow cookie
+ * with it, but NOT the SameSite=Lax session cookie, so the callback couldn't see (and end) a
+ * session that was already signed in on this browser. So every non-relayed POST is answered with
+ * this tiny page that re-posts the same fields to ourselves: that POST is same-origin, so it
+ * carries all first-party cookies (flow + session), and destroySession() works exactly as for
+ * Google's same-site GET. It also covers browsers that withhold the SameSite=None cookie. One hop max.
  */
 function relayPage(provider: string, fields: Record<string, string>) {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -86,12 +88,12 @@ export async function oauthCallback(req: NextRequest, providerRaw: string): Prom
 
   const jar = await cookies();
   const raw = jar.get(FLOW_COOKIE)?.value;
-  if (!raw && req.method === "POST" && params._relay !== "1" && isOAuthProvider(providerRaw)) {
+  if (req.method === "POST" && params._relay !== "1" && isOAuthProvider(providerRaw)) {
     const keep = Object.fromEntries(Object.entries(params).filter(([k]) => ["code", "state", "id_token", "user", "error"].includes(k)));
     return relayPage(providerRaw, keep);
   }
   const flow = unsealFlow(raw);
-  jar.set(FLOW_COOKIE, "", { ...flowCookieOptions(), maxAge: 0, path: FLOW_COOKIE_PATH }); // single use
+  jar.set(FLOW_COOKIE, "", clearFlowCookieOptions()); // single use
 
   if (!flow || !isOAuthProvider(providerRaw) || flow.provider !== providerRaw || !params.state || !safeEqual(params.state, flow.state))
     return errorRedirect(flow?.from, "state", providerRaw);
@@ -112,12 +114,11 @@ export async function oauthCallback(req: NextRequest, providerRaw: string): Prom
     const profile = await exchangeCode(cfg, { code: params.code, verifier: flow.verifier, nonce: flow.nonce, appleUser: params.user ?? null });
 
     if (flow.linkUserId) {
-      // Connecting from Account settings. The (Lax) session cookie may not accompany Apple's
-      // cross-site POST, so the user id comes from the signed flow cookie issued to this browser.
-      const [u] = await db.select({ id: users.id }).from(users).where(eq(users.id, flow.linkUserId)).limit(1);
-      const orgId = u ? (await getSession())?.org.id ?? (await primaryOrgId(u.id)) : null;
-      if (!u || !orgId) return redirectTo("/login");
-      await linkIdentity({ orgId, userId: u.id, ip }, profile);
+      // Connecting from Account settings. Only honour it while the session that started the link
+      // is still alive (not logged out / expired) and still belongs to that user and a membership.
+      const link = await linkingSession(flow.linkUserId, flow.linkSessionId);
+      if (!link) return errorRedirect("login", "link_expired", provider);
+      await linkIdentity({ orgId: link.orgId, userId: link.userId, ip }, profile);
       return redirectTo(`/app/more/account?linked=${provider}`);
     }
 

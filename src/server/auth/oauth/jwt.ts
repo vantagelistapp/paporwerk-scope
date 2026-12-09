@@ -56,14 +56,18 @@ export function signEs256Jwt(header: Record<string, unknown>, claims: Record<str
 
 interface Jwk extends JsonWebKey { kid?: string; kty?: string; use?: string; alg?: string }
 const JWKS_TTL_MS = 60 * 60e3; // providers rotate keys slowly and publish new ones in advance
-const JWKS_MIN_REFETCH_MS = 60e3; // unknown kid → refetch at most once a minute (no amplification)
+const JWKS_MIN_REFETCH_MS = 60e3; // cooldown between fetch attempts (unknown kid / failures): no amplification
+const JWKS_MAX_STALE_MS = 24 * 60 * 60e3; // stale-if-error: keep using last-known keys this long while the endpoint is down
 const jwksCache = new Map<string, { keys: Jwk[]; fetchedAt: number }>();
+const jwksLastAttempt = new Map<string, number>();
 
 export function clearJwksCache() {
   jwksCache.clear();
+  jwksLastAttempt.clear();
 }
 
 async function fetchJwks(url: string): Promise<Jwk[]> {
+  jwksLastAttempt.set(url, Date.now());
   let res: Response;
   try {
     res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000), cache: "no-store" });
@@ -78,18 +82,51 @@ async function fetchJwks(url: string): Promise<Jwk[]> {
   return keys;
 }
 
-export async function getJwk(jwksUrl: string, kid: string | undefined, alg: Alg): Promise<KeyObject> {
-  const pick = (keys: Jwk[]) => keys.find((k) => (kid ? k.kid === kid : true) && k.kty === ALGS[alg].kty && (!k.use || k.use === "sig") && (!k.alg || k.alg === alg));
+/**
+ * Candidate verification keys for (kid, alg). Fresh cache → used as is. Expired cache → refetch,
+ * but if that fails keep serving the stale keys (up to JWKS_MAX_STALE_MS). A kid we don't know
+ * triggers one refetch (key rotation), rate-limited by JWKS_MIN_REFETCH_MS. Without a kid, every
+ * key of the right type is a candidate and the caller tries each.
+ */
+export async function getJwks(jwksUrl: string, kid: string | undefined, alg: Alg): Promise<KeyObject[]> {
+  const match = (keys: Jwk[]) =>
+    keys.filter((k) => (kid ? k.kid === kid : true) && k.kty === ALGS[alg].kty && (!k.use || k.use === "sig") && (!k.alg || k.alg === alg));
+  const now = Date.now();
   const cached = jwksCache.get(jwksUrl);
-  let jwk: Jwk | undefined;
-  if (cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) jwk = pick(cached.keys);
-  if (!jwk && (!cached || Date.now() - cached.fetchedAt >= JWKS_MIN_REFETCH_MS)) jwk = pick(await fetchJwks(jwksUrl));
-  if (!jwk) throw new JwtError("kid", "Signing key not found");
-  try {
-    return createPublicKey({ key: jwk, format: "jwk" });
-  } catch {
-    throw new JwtError("kid", "Signing key is invalid");
+  const coolingDown = () => Date.now() - (jwksLastAttempt.get(jwksUrl) ?? 0) < JWKS_MIN_REFETCH_MS;
+
+  let keys: Jwk[] | undefined = cached && now - cached.fetchedAt < JWKS_TTL_MS ? cached.keys : undefined;
+  if (!keys) {
+    if (!cached) keys = await fetchJwks(jwksUrl);
+    else if (coolingDown() && now - cached.fetchedAt < JWKS_MAX_STALE_MS) keys = cached.keys; // a refresh just failed: don't hammer the endpoint
+    else {
+      try {
+        keys = await fetchJwks(jwksUrl);
+      } catch (e) {
+        if (now - cached.fetchedAt >= JWKS_MAX_STALE_MS) throw e;
+        console.warn(`JWKS refresh failed for ${jwksUrl}; using cached keys`);
+        keys = cached.keys;
+      }
+    }
   }
+  let found = match(keys);
+  if (!found.length && kid && !coolingDown()) {
+    try {
+      found = match(await fetchJwks(jwksUrl));
+    } catch {
+      /* fall through to "kid not found" */
+    }
+  }
+  const out: KeyObject[] = [];
+  for (const jwk of found) {
+    try {
+      out.push(createPublicKey({ key: jwk, format: "jwk" }));
+    } catch {
+      /* skip malformed key */
+    }
+  }
+  if (!out.length) throw new JwtError("kid", "Signing key not found");
+  return out;
 }
 
 /* ─────────── ID token verification ─────────── */
@@ -112,8 +149,9 @@ export interface VerifyIdTokenOptions {
 export async function verifyIdToken(token: string, o: VerifyIdTokenOptions): Promise<JwtClaims> {
   const { header, claims, signingInput, signature } = decodeJwt(token);
   if (header.alg !== "RS256" && header.alg !== "ES256") throw new JwtError("alg", `Unsupported algorithm ${String(header.alg)}`);
-  const key = await getJwk(o.jwksUrl, header.kid, header.alg);
-  if (!verifySignature(header.alg, signingInput, signature, key)) throw new JwtError("signature", "Bad signature");
+  const keys = await getJwks(o.jwksUrl, header.kid, header.alg);
+  const alg = header.alg;
+  if (!keys.some((key) => verifySignature(alg, signingInput, signature, key))) throw new JwtError("signature", "Bad signature");
   const now = Math.floor((o.now ?? Date.now()) / 1000);
   const skew = o.skewSec ?? 60;
   if (typeof claims.iss !== "string" || !o.issuers.includes(claims.iss)) throw new JwtError("iss", "Wrong issuer");

@@ -83,21 +83,21 @@ In Railway, open the **web** service, go to **Variables**, and add the following
 
 To switch a provider off again, delete its variables. Users who signed up with it and never set a
 password will then need a password. They can get one from support, or set it under **More → Account**
-before you remove the provider.
+before you remove the provider (within 15 minutes of signing in with Apple or Google).
 
 ## 4. Check it works
 
 1. Open `<APP_URL>/login` on a phone. You should see the Apple and Google buttons under "or continue with".
 2. Tap **Continue with Google** and pick an account.
    - New email: you land on `/app?welcome=1` with a new company called "<Your name>'s company". You can rename it under **More → Company**.
-   - Email that already has a password account: Google links to that account and signs you in.
+   - Email that already has a password account: sign-in is refused with "An account with this email already exists…". Sign in with the password, then connect Google under **More → Account → Sign-in methods**. (There is no email verification, so the app never links a provider to a password account automatically.)
 3. On an iPhone, tap **Continue with Apple**. Apple shares the name only on the **first** authorization. To test the first-time flow again, go to iPhone **Settings → [your name] → Sign in with Apple → PAPORWERK Scope → Stop using Apple ID**.
 4. Go to **More → Account → Sign-in methods** to see the connected providers, connect or disconnect them, and set a password. You can't disconnect the only way you have to sign in.
 
 ## How it works (for developers)
 
 - Authorization-code flow. Google uses PKCE (S256) + `state` + `nonce`. Apple uses `response_mode=form_post` + `state` + `nonce`, with a client secret that is a 5-minute ES256 JWT signed with the .p8 key using `node:crypto`.
-- id_tokens are verified in `src/server/auth/oauth/jwt.ts` against the provider JWKS (cached for 1 hour, with a rate-limited refetch for unknown `kid`s). The checks are alg allow-list RS256/ES256, signature, `iss`, `aud`, `exp`, `iat`, `nonce`. `email_verified` is enforced by the linking rules in `src/server/services/identities.ts`.
+- id_tokens are verified in `src/server/auth/oauth/jwt.ts` against the provider JWKS (cached for 1 hour; if a refresh fails the last keys keep being used for up to 24 hours; one rate-limited refetch for an unknown `kid`; a token without `kid` is tried against every key of the right type). The checks are alg allow-list RS256/ES256, signature, `iss`, `aud`, `exp`, `iat`, `nonce`. `email_verified` is enforced by the linking rules in `src/server/services/identities.ts`.
 - The in-flight state lives in a 10-minute HMAC-signed, httpOnly cookie, `scope_oauth`, scoped to `/api/auth/oauth`. It is set with **`SameSite=None; Secure`** because Apple returns via a cross-site POST, and browsers drop `Lax` cookies on cross-site POSTs. The cookie also binds the flow to the browser that started it, which defends against login-CSRF.
 - If a browser still withholds that cookie, the callback answers with a one-time self-posting page. That same-origin POST always carries first-party cookies.
 - Audit events: `auth.oauth_login`, `auth.oauth_link`, `auth.oauth_unlink`, `user.password_set`.

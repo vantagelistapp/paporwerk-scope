@@ -50,7 +50,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         </Card>
       ) : (
         <Card>
-          <CardHeader title="Set a password" description="Optional. Lets you sign in with your email and password as well as Apple or Google." />
+          <CardHeader title="Set a password" description="Optional. Lets you sign in with your email and password as well as Apple or Google. For your security, this only works within 15 minutes of signing in with Apple or Google." />
           <CardBody><SetPasswordForm /></CardBody>
         </Card>
       )}
