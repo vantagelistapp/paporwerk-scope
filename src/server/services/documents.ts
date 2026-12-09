@@ -822,6 +822,15 @@ export async function approveRevision(ctx: OrgContext, revisionId: string, opts:
     }, tx);
     return a;
   });
+  if (doc.kind === "scope_of_work") {
+    // Approved Scope of Work = contract baseline (approved items + price snapshot) for change orders.
+    try {
+      const { captureBaselineForRevision } = await import("./contract");
+      await captureBaselineForRevision(ctx, approved.id);
+    } catch (e) {
+      console.error("Contract baseline capture failed (will retry on next read)", e);
+    }
+  }
   return approved;
 }
 

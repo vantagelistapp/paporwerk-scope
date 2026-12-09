@@ -1,7 +1,7 @@
 import "server-only";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/server/db";
+import { db, type DbOrTx } from "@/server/db";
 import { areas, measurements, observations, projects, scopeItems } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
@@ -52,15 +52,21 @@ export type MeasurementInputT = z.input<typeof MeasurementInput>;
  * `evaluateFormula` and the user's raw inputs are preserved verbatim; otherwise the
  * direct value + unit (known UnitCode or a custom label) is stored.
  */
-export async function createMeasurement(ctx: OrgContext, projectId: string, input: MeasurementInputT, opts: { clientId?: string | null } = {}): Promise<MeasurementRow> {
+export async function createMeasurement(
+  ctx: OrgContext,
+  projectId: string,
+  input: MeasurementInputT,
+  opts: { clientId?: string | null; tx?: DbOrTx } = {},
+): Promise<MeasurementRow> {
   assertRole(ctx, "member");
-  await owned(ctx, projects, projectId, "Project");
+  const tx = opts.tx ?? db;
+  await owned(ctx, projects, projectId, "Project", tx);
   const d = MeasurementInput.parse(input);
-  const area = await ownedOrNull(ctx, areas, d.areaId, "Area");
+  const area = await ownedOrNull(ctx, areas, d.areaId, "Area", tx);
   if (area && area.projectId !== projectId) throw notFound("Area");
-  const item = await ownedOrNull(ctx, scopeItems, d.scopeItemId, "Scope item");
+  const item = await ownedOrNull(ctx, scopeItems, d.scopeItemId, "Scope item", tx);
   if (item && item.projectId !== projectId) throw notFound("Scope item");
-  const obs = await ownedOrNull(ctx, observations, d.observationId, "Observation");
+  const obs = await ownedOrNull(ctx, observations, d.observationId, "Observation", tx);
   if (obs && obs.projectId !== projectId) throw notFound("Observation");
 
   let value: string, unit: string, formula: string | null = null, inputs: Record<string, string> | null = null, label: string;
@@ -86,7 +92,7 @@ export async function createMeasurement(ctx: OrgContext, projectId: string, inpu
   }
   if (value.split(".")[0].length > 10) throw invalid("Measurement is too large");
 
-  const [row] = await db
+  const [row] = await tx
     .insert(measurements)
     .values({
       orgId: ctx.orgId,
@@ -106,7 +112,7 @@ export async function createMeasurement(ctx: OrgContext, projectId: string, inpu
       createdBy: ctx.userId,
     })
     .returning();
-  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}) });
+  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}) }, tx);
   return row;
 }
 
@@ -148,40 +154,70 @@ async function byClientId(ctx: OrgContext, clientId: string) {
   return hit ?? null;
 }
 
+/** Fields of a replayed payload that differ materially from the row recorded for its clientId. */
+export function queuedReplayMismatch(hit: MeasurementRow, d: z.output<typeof QueuedMeasurementInput>): string[] {
+  const diff: string[] = [];
+  const m = d.measurement;
+  if ("formula" in m) {
+    if (hit.formula !== m.formula) diff.push("formula");
+    const want: Record<string, string> = {};
+    for (const [k, v] of Object.entries(m.inputs)) if (v.trim() !== "") want[k] = v.trim();
+    const have = (hit.inputs as Record<string, string> | null) ?? {};
+    const keys = new Set([...Object.keys(want), ...Object.keys(have)]);
+    if ([...keys].some((k) => want[k] !== have[k])) diff.push("inputs");
+  } else {
+    if (hit.formula) diff.push("formula");
+    if (Number(hit.value) !== Number(m.value)) diff.push("value");
+    if (hit.unit !== m.unit.toLowerCase()) diff.push("unit");
+  }
+  if (hit.status !== m.status) diff.push("status");
+  if (d.applyTo && hit.scopeItemId !== d.applyTo.itemId) diff.push("applyTo");
+  return diff;
+}
+
 /**
  * Records a measurement captured through the offline queue. Idempotent per (org, clientId),
  * enforced by the `measurements_client_uq` unique index: a replay returns the existing row with
- * `duplicate: true` and never re-applies it. Same validation, tenant and role rules as
- * `createMeasurement`; an optional scope item is checked BEFORE the insert so a queued
- * create+apply doesn't half-succeed.
+ * `duplicate: true` and never re-applies it. The insert and the optional apply-to-item run in ONE
+ * transaction, so a retry after a failure never finds a recorded-but-unapplied measurement. A
+ * replay whose payload differs materially from the recorded one is still a duplicate (no second
+ * write) but is logged and audited as `measurement.replay_mismatch`.
  */
 export async function captureQueuedMeasurement(ctx: OrgContext, input: QueuedMeasurementInputT): Promise<QueuedMeasurementResult> {
   assertRole(ctx, "member");
   const d = QueuedMeasurementInput.parse(input);
   await owned(ctx, projects, d.projectId, "Project");
-  const hit = await byClientId(ctx, d.clientId);
-  if (hit) {
+  const duplicate = async (hit: MeasurementRow): Promise<QueuedMeasurementResult> => {
     if (hit.projectId !== d.projectId) throw invalid("This measurement id was already used for a different project.");
+    const diff = queuedReplayMismatch(hit, d);
+    if (diff.length) {
+      console.warn(`Offline measurement replay ${d.clientId} differs from the recorded capture (${diff.join(", ")}); keeping the original.`);
+      await audit(ctx, "measurement.replay_mismatch", { type: "measurement", id: hit.id }, { projectId: hit.projectId, clientId: d.clientId, fields: diff });
+    }
     return { measurement: hit, item: null, duplicate: true };
-  }
+  };
+  const hit = await byClientId(ctx, d.clientId);
+  if (hit) return duplicate(hit);
   if (d.applyTo) {
     const target = await owned(ctx, scopeItems, d.applyTo.itemId, "Scope item");
     if (target.projectId !== d.projectId) throw notFound("Scope item");
     await assertItemEditable(ctx, target);
     ApplyMeasurementOptions.parse({ wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo });
   }
-  let m: MeasurementRow;
   try {
-    m = await createMeasurement(ctx, d.projectId, { ...d.measurement, areaId: d.applyTo ? null : d.areaId, scopeItemId: d.applyTo?.itemId ?? null }, { clientId: d.clientId });
+    const { m, item } = await db.transaction(async (tx) => {
+      const m = await createMeasurement(ctx, d.projectId, { ...d.measurement, areaId: d.applyTo ? null : d.areaId, scopeItemId: d.applyTo?.itemId ?? null }, { clientId: d.clientId, tx });
+      const item = d.applyTo ? await applyMeasurementToItem(ctx, m.id, d.applyTo.itemId, { wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo }, tx) : null;
+      return { m, item };
+    });
+    return { measurement: item ? { ...m, scopeItemId: item.id } : m, item, duplicate: false };
   } catch (e) {
     if (isUniqueViolation(e)) {
       const again = await byClientId(ctx, d.clientId);
-      if (again && again.projectId === d.projectId) return { measurement: again, item: null, duplicate: true };
+      if (again) return duplicate(again);
     }
     throw e;
   }
-  const item = d.applyTo ? await applyMeasurementToItem(ctx, m.id, d.applyTo.itemId, { wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo }) : null;
-  return { measurement: item ? { ...m, scopeItemId: item.id } : m, item, duplicate: false };
 }
 
 export async function listMeasurements(ctx: OrgContext, projectId: string, filter: { areaId?: string | null; scopeItemId?: string | null } = {}) {
@@ -233,10 +269,11 @@ export async function applyMeasurementToItem(
   measurementId: string,
   scopeItemId: string,
   opts: { wastePct?: string | number | null; roundUpTo?: string | number | null } = {},
+  outer?: DbOrTx,
 ): Promise<ScopeItemRow> {
   assertRole(ctx, "member");
-  const m = await owned(ctx, measurements, measurementId, "Measurement");
-  const item = await owned(ctx, scopeItems, scopeItemId, "Scope item");
+  const m = await owned(ctx, measurements, measurementId, "Measurement", outer);
+  const item = await owned(ctx, scopeItems, scopeItemId, "Scope item", outer);
   if (item.projectId !== m.projectId) throw notFound("Scope item");
   await assertItemEditable(ctx, item);
   const o = ApplyMeasurementOptions.parse(opts);
@@ -259,7 +296,7 @@ export async function applyMeasurementToItem(
   const trace: TraceRef[] = prevTrace.some((t) => t.kind === "measurement" && t.measurementId === m.id) ? prevTrace : [...prevTrace, { kind: "measurement", measurementId: m.id }];
   const flags = dropReviewFlags(item, (f) => f.code.startsWith("quantity_"));
 
-  const [row] = await db.transaction(async (tx) => {
+  const [row] = await (outer ?? db).transaction(async (tx) => {
     const r = await tx
       .update(scopeItems)
       .set({

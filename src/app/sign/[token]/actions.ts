@@ -5,7 +5,7 @@ import { rateLimit } from "@/server/auth/rate-limit";
 import { ipFromHeaders } from "@/server/auth/ip";
 import { sha256 } from "@/server/auth/crypto";
 import { AppError } from "@/server/errors";
-import { declineSignature, signDocument } from "@/server/services/signatures";
+import { declineSignature, recordSignatureView, signDocument } from "@/server/services/signatures";
 
 /**
  * Public signing actions. Server Actions are POST-only and Next.js rejects cross-origin calls
@@ -38,4 +38,21 @@ export async function declineSignatureAction(token: string, input: { reason: str
     const r = await declineSignature(token, input, meta);
     return { declinedAt: r.declinedAt.toISOString() };
   });
+}
+
+/**
+ * Records that the signer opened the link. Sent by the page's client after hydration, while the page
+ * is visible and after a real interaction (scroll / tap / key), never from the GET render: link
+ * scanners and preview unfurlers fetch URLs without running it. Silent on any failure.
+ */
+export async function recordSignatureViewAction(token: string): Promise<void> {
+  try {
+    const h = await headers();
+    const ip = ipFromHeaders(h);
+    const tokenKey = sha256(`sign-rl:${String(token).slice(0, 200)}`).slice(0, 32);
+    if (!(await rateLimit(`sign-viewed:${ip ?? "unknown"}`, 30, 10 * 60_000)) || !(await rateLimit(`sign-viewed-token:${tokenKey}`, 20, 10 * 60_000))) return;
+    await recordSignatureView(String(token), { ip, userAgent: h.get("user-agent") });
+  } catch (e) {
+    console.error("recordSignatureViewAction", e);
+  }
 }

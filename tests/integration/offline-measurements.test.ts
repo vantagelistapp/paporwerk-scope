@@ -8,7 +8,7 @@ vi.mock("@/server/auth/session", () => ({ getSession: async () => (session.ctx ?
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
 import { db } from "@/server/db";
-import { measurements, projects, scopeItems } from "@/server/db/schema";
+import { auditEvents, measurements, projects, scopeItems } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { makeTenant } from "../helpers/ctx";
 import { createArea, createProject, startWalkthrough } from "@/server/services/projects";
@@ -116,6 +116,42 @@ describe("queued measurement capture (service)", () => {
     expect(Number(after.quantity)).toBe(1);
   });
 
+  it("insert + apply are one transaction: a failed apply leaves nothing, so the retry applies", async () => {
+    const a = await makeTenant();
+    const p = await createProject(a, { name: "Atomic" });
+    const it1 = await item(a, p.id);
+    const clientId = randomUUID();
+    const big = { value: "9999999999", unit: "sf" };
+    // The apply step fails AFTER the insert (waste pushes the quantity over the column limit).
+    await expect(captureQueuedMeasurement(a, { projectId: p.id, clientId, measurement: big, applyTo: { itemId: it1.id, wastePct: "50" } })).rejects.toThrow(/too large/);
+    expect(await db.select().from(measurements).where(and(eq(measurements.orgId, a.orgId), eq(measurements.clientId, clientId)))).toHaveLength(0);
+    // The queue retries the same clientId (here with a fixed waste): not a "duplicate"; the item is updated.
+    const retry = await captureQueuedMeasurement(a, { projectId: p.id, clientId, measurement: big, applyTo: { itemId: it1.id, wastePct: "0" } });
+    expect(retry.duplicate).toBe(false);
+    expect(retry.item?.id).toBe(it1.id);
+    const [after] = await db.select().from(scopeItems).where(eq(scopeItems.id, it1.id));
+    expect(Number(after.quantity)).toBe(9999999999);
+  });
+
+  it("a replay with a different payload is still a duplicate (no second write) but is audited", async () => {
+    const a = await makeTenant();
+    const p = await createProject(a, { name: "Mismatch" });
+    const clientId = randomUUID();
+    const first = await captureQueuedMeasurement(a, { projectId: p.id, clientId, measurement: { value: "2", unit: "ea" } });
+    const same = await captureQueuedMeasurement(a, { projectId: p.id, clientId, measurement: { value: "2.0", unit: "EA" } });
+    expect(same.duplicate).toBe(true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const other = await captureQueuedMeasurement(a, { projectId: p.id, clientId, measurement: { value: "3", unit: "ea" } });
+    warn.mockRestore();
+    expect(other.duplicate).toBe(true);
+    expect(other.measurement.id).toBe(first.measurement.id);
+    expect(Number(other.measurement.value)).toBe(2);
+    const ev = await db.select().from(auditEvents).where(and(eq(auditEvents.orgId, a.orgId), eq(auditEvents.action, "measurement.replay_mismatch")));
+    expect(ev).toHaveLength(1);
+    expect(ev[0].entityId).toBe(first.measurement.id);
+    expect(ev[0].metadata).toMatchObject({ clientId, fields: ["value"] });
+  });
+
   it("viewer is rejected", async () => {
     const a = await makeTenant();
     const p = await createProject(a, { name: "View" });
@@ -183,7 +219,10 @@ describe("POST /api/capture/measurement", () => {
     const base = { projectId: p.id, measurement: JSON.stringify(rect) };
     const wrongUser = await call(measurementRoute, post("/api/capture/measurement", { ...base, clientId: randomUUID(), queueUserId: other.userId, queueOrgId: a.orgId }));
     expect(wrongUser.status).toBe(403);
-    expect((await wrongUser.json()).error).toMatch(/different account/);
+    const body = await wrongUser.json();
+    expect(body.error).toMatch(/different account/);
+    // Distinct code: the client holds the item for its owner instead of marking it rejected.
+    expect(body.code).toBe("queue_owner");
     const wrongOrg = await call(measurementRoute, post("/api/capture/measurement", { ...base, clientId: randomUUID(), queueUserId: a.userId, queueOrgId: other.orgId }));
     expect(wrongOrg.status).toBe(403);
     expect(await db.select().from(measurements).where(eq(measurements.projectId, p.id))).toHaveLength(0);
@@ -196,6 +235,12 @@ describe("POST /api/capture/measurement", () => {
     const p = await createProject(a, { name: "Notes" });
     const res = await call(textRoute, post("/api/capture/text", { projectId: p.id, clientId: randomUUID(), text: "Replace faucet", queueUserId: other.userId, queueOrgId: other.orgId }));
     expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("queue_owner");
+    // A plain permission problem keeps the generic code (rejected client-side).
+    session.ctx = { ...a, role: "viewer" };
+    const viewer = await call(measurementRoute, post("/api/capture/measurement", { projectId: p.id, clientId: randomUUID(), measurement: JSON.stringify(rect) }));
+    expect(viewer.status).toBe(403);
+    expect((await viewer.json()).code).toBe("forbidden");
   });
 });
 

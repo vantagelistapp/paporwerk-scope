@@ -7,9 +7,10 @@ import { buttonClass } from "@/components/ui/button";
 import { rateLimit } from "@/server/auth/rate-limit";
 import { ipFromHeaders } from "@/server/auth/ip";
 import { signSnapshotMedia } from "@/server/services/documents";
-import { recordSignatureView, signerOriginalPdfUrl, signerPdfUrl } from "@/server/services/signatures";
+import { SIGNED_PUBLIC_ACCESS_DAYS, resolveSignature, signerOriginalPdfUrl, signerPdfUrl } from "@/server/services/signatures";
 import { ESIGN_CONSENT_STATUS } from "@/lib/contracts/esign";
-import { declineSignatureAction, signDocumentAction } from "./actions";
+import { declineSignatureAction, recordSignatureViewAction, signDocumentAction } from "./actions";
+import { ViewBeacon } from "./view-beacon";
 
 export const metadata: Metadata = {
   title: "Review & sign",
@@ -37,9 +38,18 @@ export default async function SignPage({ params }: { params: Promise<{ token: st
   const ip = ipFromHeaders(h);
   if (!(await rateLimit(`sign-view:${ip ?? "unknown"}`, 60, 60_000))) return <Message icon={<Info />} title="Too many requests" body="Please wait a minute and reload the page." />;
 
-  const r = await recordSignatureView(token, { ip, userAgent: h.get("user-agent") });
+  // Read-only on GET: the "opened" event is recorded by <ViewBeacon> (client POST after interaction).
+  const r = await resolveSignature(token);
   if (r.state === "not_found") return <Message icon={<FileWarning />} title="Link not found" body="This signing link is not valid. Check that you opened the whole address, or ask the sender for a new link." />;
   if (r.state === "revoked") return <Message icon={<FileWarning />} title="Request withdrawn" body={`${r.orgName} withdrew this signing request. Contact them if you expected to sign.`} />;
+  if (r.state === "access_ended")
+    return (
+      <Message
+        icon={<CheckCircle2 />}
+        title="This document was signed"
+        body={`Links to signed documents stay open for ${SIGNED_PUBLIC_ACCESS_DAYS} days. Ask ${r.orgName} if you need another copy.`}
+      />
+    );
   if (r.state === "expired") return <Message icon={<CalendarClock />} title="This link has expired" body={`Ask ${r.orgName} to send you a new signing link.`} />;
   if (r.state === "revision_changed")
     return <Message icon={<FileWarning />} title="This document was updated" body={`${r.orgName} issued a newer version after this link was sent, so it can no longer be signed. Ask them for a link to the latest version.`} />;
@@ -73,6 +83,7 @@ export default async function SignPage({ params }: { params: Promise<{ token: st
         </div>
       </header>
 
+      {r.state === "ok" ? <ViewBeacon token={token} recordView={recordSignatureViewAction} /> : null}
       <main className="mx-auto w-full max-w-[920px] space-y-5 px-3 py-5 sm:px-6 sm:py-8">
         {r.state === "signed" ? (
           <section className="rounded-2xl border border-success/30 bg-success-soft p-5 sm:p-6" role="status" data-testid="signed-confirmation">
@@ -90,7 +101,9 @@ export default async function SignPage({ params }: { params: Promise<{ token: st
             ) : (
               <p className="mt-3 text-sm text-muted">The signed PDF is being prepared. Reload this page in a moment to download your copy.</p>
             )}
-            <p className="mt-3 text-xs text-muted">Keep a copy for your records. The signed PDF includes a certificate page with the signing details.</p>
+            <p className="mt-3 text-xs text-muted">
+              Keep a copy for your records. The signed PDF includes a certificate page with the signing details. This link stays open for {SIGNED_PUBLIC_ACCESS_DAYS} days after signing.
+            </p>
           </section>
         ) : r.state === "declined" ? (
           <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6" role="status">

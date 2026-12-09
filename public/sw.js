@@ -9,7 +9,7 @@
  * - Background Sync (Chromium): flushes the IndexedDB upload queue when connectivity returns. iOS
  *   Safari has no Background Sync; the page's online/visibility/interval flush is the baseline.
  */
-const VERSION = "scope-v3";
+const VERSION = "scope-v4";
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_CACHE = `${VERSION}-offline`;
 const OFFLINE_URL = "/offline";
@@ -23,6 +23,9 @@ const QUEUE_STORE = "uploads";
 const DEVICE_DB = "paporwerk-scope-device";
 const DEVICE_STORE = "kv";
 const SYNC_TAG = "scope-upload-queue";
+const QUEUE_OWNER_CODE = "queue_owner";
+const FLUSH_LOCK = "paporwerk-scope-queue-flush";
+const itemLock = (id) => `paporwerk-scope-queue-item:${id}`;
 
 /** Fetch the static offline pages and the build assets they reference into the caches. */
 async function precachePages({ required }) {
@@ -174,8 +177,9 @@ function idbReq(db, store, mode, fn) {
   });
 }
 
-// Mirrors classifyStatus / ownerMatches in src/lib/offline/queue-logic.ts.
-function classify(status) {
+// Mirrors classifyResponse / ownerMatches in src/lib/offline/queue-logic.ts.
+function classify(status, code) {
+  if (status === 403 && code === QUEUE_OWNER_CODE) return "held";
   if ((status >= 200 && status < 300) || status === 409) return "done";
   if (status === 401 || status === 408 || status === 429 || status >= 500 || status === 0) return "retry";
   return "rejected";
@@ -186,43 +190,81 @@ function ownerMatches(owner, me) {
   return owner.userId === me.userId && owner.orgId === me.orgId;
 }
 
+/** Runs fn under a Web Lock shared with the app's tabs; skips (returns undefined) when it is taken. */
+async function withLock(name, fn) {
+  if (!self.navigator || !self.navigator.locks) return fn();
+  return self.navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? fn() : undefined));
+}
+
+/** Writes fn(current) only if the item still exists (never resurrects one a tab already uploaded/discarded). */
+function updateIfPresent(db, id, fn) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QUEUE_STORE, "readwrite");
+    const os = tx.objectStore(QUEUE_STORE);
+    const r = os.get(id);
+    r.onsuccess = () => {
+      if (r.result) os.put(fn(r.result), id);
+    };
+    tx.oncomplete = () => resolve(!!r.result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 async function flushFromWorker() {
-  const qdb = await idbOpen(QUEUE_DB, QUEUE_STORE);
-  const ddb = await idbOpen(DEVICE_DB, DEVICE_STORE);
-  const me = await idbReq(ddb, DEVICE_STORE, "readonly", (s) => s.get("identity")).catch(() => null);
-  const all = await idbReq(qdb, QUEUE_STORE, "readonly", (s) => s.getAll());
-  const items = (all || []).filter((i) => i && i.status === "pending" && ownerMatches(i.owner, me)).sort((a, b) => a.createdAt - b.createdAt);
   let networkFailure = false;
-  for (const it of items) {
-    const form = new FormData();
-    for (const [k, v] of Object.entries(it.fields || {})) form.append(k, v);
-    if (it.blob) form.append("file", it.blob, it.filename || `${it.kind}-${it.id}`);
-    let res;
+  await withLock(FLUSH_LOCK, async () => {
+    const qdb = await idbOpen(QUEUE_DB, QUEUE_STORE);
+    const ddb = await idbOpen(DEVICE_DB, DEVICE_STORE);
     try {
-      res = await fetch(it.endpoint, { method: "POST", body: form, credentials: "same-origin" });
-    } catch {
-      networkFailure = true;
-      break;
+      const me = await idbReq(ddb, DEVICE_STORE, "readonly", (s) => s.get("identity")).catch(() => null);
+      const all = await idbReq(qdb, QUEUE_STORE, "readonly", (s) => s.getAll());
+      const items = (all || []).filter((i) => i && i.status === "pending" && ownerMatches(i.owner, me)).sort((a, b) => a.createdAt - b.createdAt);
+      for (const queued of items) {
+        const stop = await withLock(itemLock(queued.id), async () => {
+          // Re-read: a tab may have sent or discarded it since the list was taken.
+          const it = await idbReq(qdb, QUEUE_STORE, "readonly", (s) => s.get(queued.id));
+          if (!it || it.status !== "pending") return false;
+          const form = new FormData();
+          for (const [k, v] of Object.entries(it.fields || {})) form.append(k, v);
+          if (it.blob) form.append("file", it.blob, it.filename || `${it.kind}-${it.id}`);
+          let res;
+          try {
+            res = await fetch(it.endpoint, { method: "POST", body: form, credentials: "same-origin" });
+          } catch {
+            networkFailure = true;
+            return true;
+          }
+          if (classify(res.status) === "done") {
+            await idbReq(qdb, QUEUE_STORE, "readwrite", (s) => s.delete(it.id));
+            return false;
+          }
+          let msg = `Upload failed (${res.status})`;
+          let code = null;
+          try {
+            const b = await res.json();
+            if (b && typeof b.error === "string") msg = b.error;
+            if (b && typeof b.code === "string") code = b.code;
+          } catch {
+            /* non-JSON */
+          }
+          const cls = classify(res.status, code);
+          if (cls === "held") msg = "Saved by a different account — sign in as that account to sync it.";
+          if (res.status === 401) msg = "Signed out — sign in again to sync";
+          await updateIfPresent(qdb, it.id, (cur) => ({ ...cur, attempts: (cur.attempts || 0) + 1, lastError: msg, lastAttemptAt: Date.now(), status: cls === "rejected" ? "rejected" : "pending" }));
+          if (res.status === 401) {
+            // No session: forget the device identity (the app re-learns it on the next sign-in).
+            await idbReq(ddb, DEVICE_STORE, "readwrite", (s) => s.delete("identity")).catch(() => undefined);
+            return true;
+          }
+          return cls === "held"; // the stored identity is stale: stop, the app re-checks it
+        });
+        if (stop) break;
+      }
+    } finally {
+      qdb.close();
+      ddb.close();
     }
-    const cls = classify(res.status);
-    if (cls === "done") {
-      await idbReq(qdb, QUEUE_STORE, "readwrite", (s) => s.delete(it.id));
-      continue;
-    }
-    let msg = `Upload failed (${res.status})`;
-    try {
-      const b = await res.json();
-      if (b && typeof b.error === "string") msg = b.error;
-    } catch {
-      /* non-JSON */
-    }
-    if (res.status === 401) msg = "Signed out — sign in again to sync";
-    const next = { ...it, attempts: (it.attempts || 0) + 1, lastError: msg, lastAttemptAt: Date.now(), status: cls === "rejected" ? "rejected" : "pending" };
-    await idbReq(qdb, QUEUE_STORE, "readwrite", (s) => s.put(next, it.id));
-    if (res.status === 401) break; // no session: nothing else will go through either
-  }
-  qdb.close();
-  ddb.close();
+  });
   // Throwing makes the browser retry the sync later.
   if (networkFailure) throw new Error("offline");
 }

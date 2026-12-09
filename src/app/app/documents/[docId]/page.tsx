@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui";
 import { planFor } from "@/lib/plans";
 import { ACK_RESPONSE_LABELS, type AckResponse } from "@/lib/contracts/document";
 import { DOCUMENT_KIND_META, type DocumentKind } from "@/lib/contracts/domain";
-import { approveRevisionAction, createShareLinkAction, regenerateAction, requestSignatureAction, resendSignatureAction, revokeShareLinkAction, revokeSignatureAction } from "./actions";
+import { approveRevisionAction, createShareLinkAction, regenerateAction, requestSignatureAction, resendSignatureAction, revokeShareLinkAction, revokeSignatureAction, revokeSignedLinkAction } from "./actions";
 
 export async function generateMetadata({ params }: { params: Promise<{ docId: string }> }) {
   const { docId } = await params;
@@ -236,10 +236,13 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                 signerIp: x.req.signerIp,
                 signedPdfSha256: x.req.signedPdfSha256,
                 snapshotSha256: x.req.snapshotSha256,
+                publicLinkActive: x.req.publicLinkActive,
+                publicAccessUntil: x.req.publicAccessUntil?.toISOString() ?? null,
               }))}
               requestAction={requestSignatureAction}
               resendAction={resendSignatureAction}
               revokeAction={revokeSignatureAction}
+              endLinkAction={revokeSignedLinkAction}
             />
           </Panel>
 

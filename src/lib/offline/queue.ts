@@ -19,12 +19,30 @@
  *
  * Ownership: each item is stamped with the user/org signed in when it was saved (device-data.ts) and
  * sent as `queueUserId`/`queueOrgId`. Items of another account are "held": never sent from this
- * session, and the server rejects a mismatch anyway. Status rules live in ./queue-logic.ts.
+ * session. The stored identity is confirmed with the server before the first flush of a page load
+ * (`ensureIdentityFresh`); a 403 `queue_owner` answer keeps the item pending (held) and re-checks the
+ * identity; a 401 clears it. Status rules live in ./queue-logic.ts.
+ *
+ * Several tabs and the service worker share the queue: a flush runs under a Web Lock (FLUSH_LOCK)
+ * where available, each send under a per-item lock, and results are written back only if the item
+ * still exists (another tab/the worker may have uploaded or the user discarded it meanwhile).
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { createStore, del, entries, get, set, type UseStore } from "idb-keyval";
-import { getIdentity, onDeviceDataChange } from "./device-data";
-import { SYNC_TAG, classifyStatus, countQueue, flushable, ownerMatches, stampOwner, type QueueOwner, type UploadKind } from "./queue-logic";
+import { ensureIdentityFresh, getIdentity, identitySignedOut, onDeviceDataChange } from "./device-data";
+import {
+  FLUSH_LOCK,
+  SYNC_TAG,
+  classifyResponse,
+  classifyStatus,
+  countQueue,
+  flushable,
+  itemLock,
+  ownerMatches,
+  stampOwner,
+  type QueueOwner,
+  type UploadKind,
+} from "./queue-logic";
 
 export type { UploadKind } from "./queue-logic";
 
@@ -101,6 +119,37 @@ function loadIdentity(force = false): Promise<QueueOwner | null> {
       return identity;
     });
   return identityLoaded;
+}
+
+/**
+ * Writes `fn(current)` back only if the item still exists, in one readwrite transaction, so a result
+ * never resurrects an item another tab or the service worker deleted meanwhile. Returns false when gone.
+ */
+async function updateIfPresent(id: string, fn: (cur: StoredUpload) => StoredUpload): Promise<boolean> {
+  return store()("readwrite", (os) => {
+    return new Promise<boolean>((resolve, reject) => {
+      const r = os.get(id);
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const cur = r.result as StoredUpload | undefined;
+        if (!cur) return resolve(false);
+        os.put(fn(cur), id);
+        os.transaction.addEventListener("complete", () => resolve(true));
+        os.transaction.addEventListener("error", () => reject(os.transaction.error));
+      };
+    });
+  });
+}
+
+type LockManagerLike = { request<T>(name: string, opts: { ifAvailable: boolean }, cb: (lock: unknown) => Promise<T>): Promise<T> };
+function locks(): LockManagerLike | null {
+  return typeof navigator !== "undefined" && (navigator as { locks?: LockManagerLike }).locks ? (navigator as unknown as { locks: LockManagerLike }).locks : null;
+}
+/** Runs `fn` holding the named Web Lock; `busy()` when another tab/worker holds it. Without Web Locks, just runs. */
+async function withLock<T>(name: string, fn: () => Promise<T>, busy: () => T): Promise<T> {
+  const l = locks();
+  if (!l) return fn();
+  return l.request(name, { ifAvailable: true }, async (lock) => (lock ? fn() : busy()));
 }
 
 async function allItems(): Promise<StoredUpload[]> {
@@ -241,7 +290,7 @@ export async function retryUpload(id: string): Promise<SendOutcome | null> {
   const it = await get<StoredUpload>(id, store());
   if (!it) return null;
   if (!ownerMatches(it.owner, await loadIdentity())) return { state: "queued", error: "Saved by a different account — sign in as that account to sync it." };
-  await set(id, { ...it, status: "pending", lastError: null }, store());
+  if (!(await updateIfPresent(id, (cur) => ({ ...cur, status: "pending", lastError: null })))) return null;
   return sendQueuedNow(id);
 }
 
@@ -260,7 +309,16 @@ async function errorMessage(res: Response): Promise<{ msg: string; body: unknown
   return { msg, body };
 }
 
-async function sendOne(it: StoredUpload): Promise<SendOutcome & { network?: boolean }> {
+const HELD_NOTE = "Saved by a different account — sign in as that account to sync it.";
+
+async function sendOne(queued: StoredUpload): Promise<SendOutcome & { network?: boolean; held?: boolean; stop?: boolean }> {
+  return withLock(itemLock(queued.id), () => sendLocked(queued.id), () => ({ state: "queued", error: "Uploading…" }));
+}
+
+async function sendLocked(id: string): Promise<SendOutcome & { network?: boolean; held?: boolean; stop?: boolean }> {
+  // Re-read under the lock: another tab or the worker may have sent/discarded it already.
+  const it = await get<StoredUpload>(id, store());
+  if (!it || it.status !== "pending") return { state: "queued", error: "Already uploaded" };
   inFlight.add(it.id);
   void refreshLocalOnly();
   try {
@@ -271,11 +329,10 @@ async function sendOne(it: StoredUpload): Promise<SendOutcome & { network?: bool
     try {
       res = await fetch(it.endpoint, { method: "POST", body: form, credentials: "same-origin" });
     } catch {
-      await set(it.id, { ...it, attempts: it.attempts + 1, lastError: "No connection", lastAttemptAt: Date.now() }, store());
+      await updateIfPresent(it.id, (cur) => ({ ...cur, attempts: cur.attempts + 1, lastError: "No connection", lastAttemptAt: Date.now() }));
       return { state: "queued", error: "No connection — saved on this device and will upload automatically.", network: true };
     }
-    const cls = classifyStatus(res.status);
-    if (cls === "done") {
+    if (classifyStatus(res.status) === "done") {
       let body: unknown = null;
       try {
         body = await res.json();
@@ -293,13 +350,28 @@ async function sendOne(it: StoredUpload): Promise<SendOutcome & { network?: bool
       });
       return { state: "sent", status: res.status, body };
     }
-    const { msg } = await errorMessage(res);
+    const { msg, body } = await errorMessage(res);
+    const code = body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string" ? (body as { code: string }).code : null;
+    const cls = classifyResponse(res.status, code);
+    if (cls === "held") {
+      // The server has a different account signed in than this device thought: keep the item for its
+      // owner and re-learn who is signed in (the change event re-flushes what now matches).
+      await updateIfPresent(it.id, (cur) => ({ ...cur, attempts: cur.attempts + 1, lastError: HELD_NOTE, lastAttemptAt: Date.now() }));
+      void ensureIdentityFresh({ force: true }).then(() => loadIdentity(true)).then(() => refreshSnapshot());
+      return { state: "queued", error: HELD_NOTE, held: true, stop: true };
+    }
     if (cls === "retry") {
       const note = res.status === 401 ? "Signed out — sign in again to sync" : msg;
-      await set(it.id, { ...it, attempts: it.attempts + 1, lastError: note, lastAttemptAt: Date.now() }, store());
+      await updateIfPresent(it.id, (cur) => ({ ...cur, attempts: cur.attempts + 1, lastError: note, lastAttemptAt: Date.now() }));
+      if (res.status === 401) {
+        // No session: forget the device identity so stamped captures are held until someone signs in.
+        await identitySignedOut();
+        await loadIdentity(true);
+        return { state: "queued", error: note, stop: true };
+      }
       return { state: "queued", error: note };
     }
-    await set(it.id, { ...it, attempts: it.attempts + 1, lastError: msg, status: "rejected", lastAttemptAt: Date.now() }, store());
+    await updateIfPresent(it.id, (cur) => ({ ...cur, attempts: cur.attempts + 1, lastError: msg, status: "rejected", lastAttemptAt: Date.now() }));
     return { state: "rejected", status: res.status, error: msg };
   } finally {
     inFlight.delete(it.id);
@@ -315,7 +387,8 @@ export async function sendQueuedNow(id: string): Promise<SendOutcome> {
   if (inFlight.has(id)) return { state: "queued", error: "Uploading…" };
   const it = await get<StoredUpload>(id, store());
   if (!it) return { state: "queued", error: "Already uploaded" };
-  if (!ownerMatches(it.owner, await loadIdentity())) return { state: "queued", error: "Saved by a different account — sign in as that account to sync it." };
+  await ensureIdentityFresh({ timeoutMs: 4000 });
+  if (!ownerMatches(it.owner, await loadIdentity(true))) return { state: "queued", error: HELD_NOTE };
   if (isOffline()) return { state: "queued", error: "Offline — saved on this device and will upload automatically." };
   return sendOne(it);
 }
@@ -327,22 +400,32 @@ export function flushQueue(): Promise<{ sent: number; failed: number }> {
     let sent = 0;
     let failed = 0;
     try {
-      const items = flushable(await allItems(), await loadIdentity(), inFlight);
-      if (!items.length) return { sent, failed };
-      if (isOffline()) return { sent, failed: items.length };
-      for (let i = 0; i < items.length; i++) {
-        if (inFlight.has(items[i].id)) continue;
-        const r = await sendOne(items[i]);
-        if (r.state === "sent") sent++;
-        else {
-          failed++;
-          if (r.network) {
-            failed += items.length - i - 1;
-            break;
+      // Nothing to send at all: skip the identity check (and the network).
+      if (!(await allItems()).some((i) => i.status === "pending")) return { sent, failed };
+      if (isOffline()) return { sent, failed: flushable(await allItems(), await loadIdentity(), inFlight).length };
+      // Confirm who is signed in BEFORE sending anything stamped with the stored identity.
+      await ensureIdentityFresh();
+      return await withLock(
+        FLUSH_LOCK,
+        async () => {
+          const items = flushable(await allItems(), await loadIdentity(true), inFlight);
+          for (let i = 0; i < items.length; i++) {
+            if (inFlight.has(items[i].id)) continue;
+            const r = await sendOne(items[i]);
+            if (r.state === "sent") sent++;
+            else {
+              failed++;
+              if (r.network || r.stop) {
+                failed += items.length - i - 1;
+                break;
+              }
+            }
           }
-        }
-      }
-      return { sent, failed };
+          return { sent, failed };
+        },
+        // Another tab (or the service worker) is flushing; it will report through the change events.
+        () => ({ sent, failed }),
+      );
     } catch (e) {
       console.error("flushQueue", e);
       return { sent, failed };

@@ -32,7 +32,8 @@ export function apiRoute<P = unknown>(handler: (req: NextRequest, ctx: OrgContex
       if (!s) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
       return await handler(req, s.ctx, await segment.params);
     } catch (e) {
-      if (e instanceof AppError) return NextResponse.json({ error: e.message, code: e.code }, { status: STATUS[e.code] });
+      // A subclass may carry a more specific `apiCode` (e.g. "queue_owner") under the same status.
+      if (e instanceof AppError) return NextResponse.json({ error: e.message, code: (e as AppError & { apiCode?: string }).apiCode ?? e.code }, { status: STATUS[e.code] });
       console.error(e);
       return NextResponse.json({ error: "Server error" }, { status: 500 });
     }

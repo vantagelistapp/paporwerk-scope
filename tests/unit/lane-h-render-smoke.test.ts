@@ -29,15 +29,23 @@ describe("lane H UI smoke render", () => {
     expect(html).toContain("Quantity missing");
   });
   it("renders the change order editor and punch list", () => {
+    const meta = (change: "add" | "remove" | "modify", extra: Record<string, string | null> = {}) => ({ change, sourceItemId: null, baselineQuantity: null, newQuantity: null, ...extra });
     const co = renderToString(
       createElement(ChangeOrderEditor, {
         co: { id: "c", number: 2, title: "Subfloor", reason: "hidden_condition", reasonDetail: null, description: null, scheduleImpactDays: 2, status: "draft" },
-        initialLines: [item({ id: "l1", changeOrderId: "c" }), item({ id: "l2", changeOrderId: "c", isCredit: true, quantity: "10" })],
-        settings: { taxRatePct: "0" }, currency: "USD", areas: [], baseItems: [], projectPhotos: [], initialLinks: {}, acks: [], documentCount: 0,
-        canEdit: true, actions: proxy<CoActions>(), documentHref: "/docs",
+        signoff: { id: "c", number: 2, status: "draft", approvalMethod: null, approvalNote: null, approvedAt: null, approvedTotal: null, voidReason: null, voidedAt: null, sentAt: null },
+        initialLines: [
+          { ...item({ id: "l1", changeOrderId: "c" }), meta: meta("add") },
+          { ...item({ id: "l2", changeOrderId: "c", isCredit: true, quantity: "10" }), meta: meta("modify", { sourceItemId: "b1", baselineQuantity: "30", newQuantity: "20" }) },
+        ],
+        settings: { taxRatePct: "0" }, currency: "USD", areas: [], baseItems: [], fieldItems: [], projectPhotos: [], initialLinks: {}, acks: [], signatures: [], history: [],
+        baseline: null, canEdit: true, canApproveInternal: true, signaturesEnabled: true, signerDefaults: { signerName: "Pat", signerEmail: "", signerPhone: "" }, orgName: "Org",
+        actions: proxy<CoActions>(), documentHref: null,
       }),
     );
-    expect(co).toContain("Generate change order document");
+    expect(co).toContain("CO-002");
+    expect(co).toContain("Send for client signature");
+    expect(co).toContain("Qty change");
     const pl = renderToString(
       createElement(PunchList, {
         projectId: "p", areas: [], scopeItems: [], projectPhotos: [], canEdit: true, actions: proxy<PunchActions>(),

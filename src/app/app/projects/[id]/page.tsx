@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, Camera, ChevronRight, Images, Mic, MessageSquareText, Plus, StickyNote } from "lucide-react";
+import { AlertTriangle, Camera, ChevronRight, FileDiff, Images, Mic, MessageSquareText, Plus, StickyNote } from "lucide-react";
 import { EmptyState, LinkButton } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { canEdit } from "@/server/context";
@@ -10,6 +10,9 @@ import { TradeChip, TradeIcon } from "@/components/scope/trade-chip";
 import { qtyDisplay } from "@/components/scope/format";
 import { ProjectNotesEditor } from "@/components/projects/project-notes";
 import { ProjectPhotoAdd } from "@/components/projects/project-photo-add";
+import { listChangeOrders } from "@/server/services/change-orders";
+import { getContractSummary } from "@/server/services/contract";
+import { formatMoney } from "@/lib/calc/decimal";
 import { loadProject } from "./_data";
 
 type Tab = "items" | "photos" | "notes";
@@ -23,7 +26,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const editable = canEdit(ctx) && project.status !== "archived";
   const base = `/app/projects/${id}`;
 
-  const [items, counts] = await Promise.all([listScopeItems(ctx, id), photoCounts(ctx, id)]);
+  const [items, counts, cos] = await Promise.all([listScopeItems(ctx, id), photoCounts(ctx, id), listChangeOrders(ctx, id)]);
+  const contract = await getContractSummary(ctx, id, cos.map((x) => ({ status: x.changeOrder.status, total: x.total, scheduleImpactDays: x.changeOrder.scheduleImpactDays })));
   const photoTotal = Object.values(counts).reduce((a, b) => a + b, 0);
 
   const tabs: { key: Tab; label: string }[] = [
@@ -34,6 +38,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
   return (
     <div className="mx-auto max-w-3xl">
+      <ContractStrip href={`${base}/change-orders`} contract={contract} coCount={cos.length} />
       <nav aria-label="Project views" className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
         {tabs.map((t) => (
           <Link
@@ -56,6 +61,33 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {tab === "photos" && <PhotosTab base={base} projectId={id} editable={editable} />}
       {tab === "notes" && <NotesTab base={base} projectId={id} notes={project.notes ?? ""} editable={editable} />}
     </div>
+  );
+}
+
+/* ─────────── Contract ─────────── */
+
+function ContractStrip({ href, contract, coCount }: { href: string; contract: Awaited<ReturnType<typeof getContractSummary>>; coCount: number }) {
+  const s = contract.summary;
+  const has = !!contract.baseline;
+  const sub = [
+    coCount ? `${coCount} change order${coCount === 1 ? "" : "s"}` : "No change orders",
+    s.pendingCount ? `${s.pendingCount} pending` : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <Link href={href} className="mb-3 flex min-h-14 items-center gap-3 rounded-2xl border border-border bg-surface px-3.5 py-2 shadow-card hover:border-border-strong">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"><FileDiff className="size-5" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold">{has ? "Contract" : "Change orders"}</span>
+        <span className="block truncate text-[13px] text-muted">{sub}</span>
+      </span>
+      {has ? (
+        <span className="text-right">
+          <span className="block text-[11px] text-muted">Revised</span>
+          <span className="tabular block text-[15px] font-semibold">{formatMoney(s.revised, contract.currency)}</span>
+        </span>
+      ) : null}
+      <ChevronRight className="size-5 shrink-0 text-muted" />
+    </Link>
   );
 }
 

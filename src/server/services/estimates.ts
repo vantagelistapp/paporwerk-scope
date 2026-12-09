@@ -267,6 +267,7 @@ export async function updateScopeItemPricing(ctx: OrgContext, itemId: string, in
   await assertItemEditable(ctx, item);
   const d = ScopeItemPricingInput.parse(input);
   if (d.isCredit !== undefined && !item.changeOrderId && d.isCredit) throw invalid("Only change order lines can be credits.");
+  if (item.coChange === "modify" && (d.quantity !== undefined || d.isCredit !== undefined)) throw invalid("This line changes a contract quantity. Edit its new quantity instead.");
 
   const patch: Partial<typeof scopeItems.$inferInsert> = { updatedAt: new Date(), updatedBy: ctx.userId };
   for (const k of ["pricingEnabled", "quantity", "unit", "quantityNote", "materialUnitCost", "laborUnitCost", "laborHours", "laborRate", "equipmentCost", "wastePct", "markupPct", "taxable", "isCredit"] as const) {

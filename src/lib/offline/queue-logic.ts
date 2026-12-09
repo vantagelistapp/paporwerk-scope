@@ -19,7 +19,15 @@ export const QUEUE_ORG_FIELD = "queueOrgId";
 /** Background Sync tag (Chromium only; the online/visibility/interval flush is the baseline everywhere). */
 export const SYNC_TAG = "scope-upload-queue";
 
+/** Error `code` the capture endpoints answer (403) when the stamped owner isn't the signed-in account. */
+export const QUEUE_OWNER_CODE = "queue_owner";
+
+/** Web Locks names (tabs and the service worker): one flush at a time, one send per item. */
+export const FLUSH_LOCK = "paporwerk-scope-queue-flush";
+export const itemLock = (id: string) => `paporwerk-scope-queue-item:${id}`;
+
 export type ResponseClass = "done" | "retry" | "rejected";
+export type ResponseOutcome = ResponseClass | "held";
 
 /**
  * What to do with a queued item after the server answered `status`:
@@ -31,6 +39,17 @@ export function classifyStatus(status: number): ResponseClass {
   if ((status >= 200 && status < 300) || status === 409) return "done";
   if (status === 401 || status === 408 || status === 429 || status >= 500 || status === 0) return "retry";
   return "rejected";
+}
+
+/**
+ * Like `classifyStatus`, with the error code of the JSON body: a 403 `queue_owner` means this device
+ * thinks a different account is signed in than the server does. That item is not wrong, it just
+ * belongs to someone else: it is "held" (kept pending, never marked rejected) and syncs once its
+ * owner signs back in on this device.
+ */
+export function classifyResponse(status: number, code?: string | null): ResponseOutcome {
+  if (status === 403 && code === QUEUE_OWNER_CODE) return "held";
+  return classifyStatus(status);
 }
 
 /**

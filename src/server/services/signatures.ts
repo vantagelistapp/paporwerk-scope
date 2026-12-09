@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
@@ -35,6 +36,17 @@ import { markChangeOrderStatus } from "./change-orders";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 export const hashSignToken = (token: string) => sha256(`sign:${token}`);
+/** After signing, the public link shows the signed copy for this long; the contractor's in-app access is unaffected. */
+export const SIGNED_PUBLIC_ACCESS_DAYS = 30;
+/**
+ * Prefix of a token hash that can never match (hashes are 64 hex chars): the contractor ended the
+ * public link's access to a signed request. Evidence columns are not touched.
+ */
+const REVOKED_LINK_PREFIX = "revoked:";
+export const publicLinkOpen = (r: Pick<RequestRow, "tokenHash">) => !r.tokenHash.startsWith(REVOKED_LINK_PREFIX);
+export function signedPublicAccessUntil(signedAt: Date | null): Date | null {
+  return signedAt ? new Date(signedAt.getTime() + SIGNED_PUBLIC_ACCESS_DAYS * 864e5) : null;
+}
 type RequestRow = typeof signatureRequests.$inferSelect;
 type PublicMeta = { ip: string | null; userAgent: string | null };
 
@@ -62,8 +74,13 @@ export const CreateSignatureRequestInput = z.object({
 
 function shape(r: RequestRow) {
   const { tokenHash, ...rest } = r;
-  void tokenHash;
-  return rest;
+  const publicAccessUntil = r.status === "signed" ? signedPublicAccessUntil(r.signedAt) : null;
+  return {
+    ...rest,
+    /** Signed requests: whether the signer's link still shows the signed copy (≤ 30 days, not ended by the contractor). */
+    publicLinkActive: r.status === "signed" ? !tokenHash.startsWith(REVOKED_LINK_PREFIX) && !!publicAccessUntil && publicAccessUntil.getTime() > Date.now() : null,
+    publicAccessUntil,
+  };
 }
 export type SignatureRequestView = ReturnType<typeof shape>;
 
@@ -141,6 +158,25 @@ export async function revokeSignatureRequest(ctx: OrgContext, requestId: string)
   return shape(u);
 }
 
+/**
+ * Ends the signer's public-link access to a SIGNED request (signed copy download) before the 30-day
+ * window closes. The evidence, the stored signed PDF and the contractor's access are unchanged.
+ */
+export async function revokeSignedPublicAccess(ctx: OrgContext, requestId: string) {
+  assertRole(ctx, "member");
+  const req = await owned(ctx, signatureRequests, requestId, "Signature request");
+  if (req.status !== "signed") throw new AppError("conflict", "Only a signed request's link can be closed this way. Use Revoke for open requests.");
+  if (!publicLinkOpen(req)) return shape(req);
+  const [u] = await db
+    .update(signatureRequests)
+    .set({ tokenHash: `${REVOKED_LINK_PREFIX}${randomToken(24)}`, updatedAt: new Date() })
+    .where(inOrg(ctx, signatureRequests, eq(signatureRequests.id, req.id), eq(signatureRequests.status, "signed"), eq(signatureRequests.tokenHash, req.tokenHash)))
+    .returning();
+  if (!u) throw new AppError("conflict", "The request changed. Reload and try again.");
+  await audit(ctx, "signature.public_access_revoke", { type: "signature_request", id: req.id }, { projectId: req.projectId, documentId: req.documentId, revisionId: req.revisionId });
+  return shape(u);
+}
+
 /** Issues a NEW link for an open (or expired) request; the previous link stops working. */
 export async function resendSignatureRequest(ctx: OrgContext, requestId: string, input: { expiresInDays?: number | null } = {}) {
   assertRole(ctx, "member");
@@ -211,22 +247,41 @@ export async function signatureStatesByDocument(ctx: OrgContext, documentIds: st
   return out;
 }
 
-/** The signed PDF (original + certificate); generated and stored on first access if missing. */
+/**
+ * The signed PDF (original + certificate). Generated and stored only when none was recorded yet
+ * (e.g. generation failed right after signing). Once a signed PDF hash is recorded it is evidence:
+ * it is never regenerated or overwritten on download. If the stored object can't be read or no
+ * longer matches its hash, this fails (5xx), logs and audits; an operator restores the object.
+ */
 export async function getSignedPdf(ctx: OrgContext, requestId: string): Promise<{ pdf: Buffer; filename: string; sha256: string }> {
   const req = await owned(ctx, signatureRequests, requestId, "Signature request");
   if (req.status !== "signed") throw new AppError("not_found", "Signed PDF not available");
   const rev = await owned(ctx, documentRevisions, req.revisionId, "Document revision");
   const filename = `${rev.revisionCode.replace(/\s+/g, "-")}-SIGNED.pdf`;
-  if (req.signedPdfKey) {
-    try {
-      const pdf = await storage().get(req.signedPdfKey);
-      return { pdf, filename, sha256: req.signedPdfSha256 ?? sha256(pdf) };
-    } catch {
-      /* regenerate below */
-    }
+  if (!req.signedPdfKey) {
+    const r = await ensureSignedPdf(ctx.orgId, req.id);
+    return { pdf: r.pdf, filename, sha256: r.sha256 };
   }
-  const r = await ensureSignedPdf(ctx.orgId, req.id, { force: !!req.signedPdfKey });
-  return { pdf: r.pdf, filename, sha256: r.sha256 };
+  let pdf: Buffer;
+  try {
+    pdf = await storage().get(req.signedPdfKey);
+  } catch (e) {
+    await signedPdfUnavailable(ctx, req, "read_failed", e);
+    throw new Error("The signed PDF could not be read from storage");
+  }
+  const actual = sha256(pdf);
+  if (req.signedPdfSha256 && actual !== req.signedPdfSha256) {
+    await signedPdfUnavailable(ctx, req, "hash_mismatch", null);
+    throw new Error("The stored signed PDF does not match its recorded hash");
+  }
+  return { pdf, filename, sha256: req.signedPdfSha256 ?? actual };
+}
+
+async function signedPdfUnavailable(ctx: OrgContext, req: RequestRow, reason: "read_failed" | "hash_mismatch", err: unknown) {
+  console.error(`Signed PDF ${req.signedPdfKey} for signature request ${req.id} unavailable (${reason})`, err ?? "");
+  await audit(ctx, "signature.signed_pdf_unavailable", { type: "signature_request", id: req.id }, {
+    projectId: req.projectId, documentId: req.documentId, signedPdfKey: req.signedPdfKey, signedPdfSha256: req.signedPdfSha256, reason,
+  }).catch(() => undefined);
 }
 
 /* ═══════════════════════ Signed PDF generation ═══════════════════════ */
@@ -269,12 +324,15 @@ async function certificateEvents(orgId: string, req: RequestRow): Promise<Certif
     });
 }
 
-/** Builds + stores the signed PDF for a signed request. Idempotent unless `force`. */
-export async function ensureSignedPdf(orgId: string, requestId: string, opts: { force?: boolean } = {}): Promise<{ pdf: Buffer; key: string; sha256: string }> {
+/**
+ * Builds + stores the signed PDF for a signed request that has none yet. Idempotent: an existing
+ * signed PDF is returned as is and never replaced (first writer wins under concurrency).
+ */
+export async function ensureSignedPdf(orgId: string, requestId: string): Promise<{ pdf: Buffer; key: string; sha256: string }> {
   const scope = { orgId };
   const [req] = await db.select().from(signatureRequests).where(inOrg(scope, signatureRequests, eq(signatureRequests.id, requestId))).limit(1);
   if (!req || req.status !== "signed" || !req.signedAt || !req.signatureKey) throw new AppError("not_found", "Signed request not found");
-  if (req.signedPdfKey && !opts.force) {
+  if (req.signedPdfKey) {
     const pdf = await storage().get(req.signedPdfKey);
     return { pdf, key: req.signedPdfKey, sha256: req.signedPdfSha256 ?? sha256(pdf) };
   }
@@ -317,12 +375,13 @@ export async function ensureSignedPdf(orgId: string, requestId: string, opts: { 
     events: await certificateEvents(orgId, req),
   });
   const pdfSha = sha256(signed);
-  const key = orgKey(orgId, "documents", `${row.doc.number}-rev${row.rev.revision}-signed-${pdfSha.slice(0, 12)}.pdf`);
+  // Unique per attempt: a losing concurrent attempt deletes only its own object, never the winner's.
+  const key = orgKey(orgId, "documents", `${row.doc.number}-rev${row.rev.revision}-signed-${pdfSha.slice(0, 12)}-${randomUUID().slice(0, 8)}.pdf`);
   await storage().put(key, signed, "application/pdf");
   const [u] = await db
     .update(signatureRequests)
     .set({ signedPdfKey: key, signedPdfSha256: pdfSha, originalPdfSha256, updatedAt: new Date() })
-    .where(inOrg(scope, signatureRequests, eq(signatureRequests.id, req.id), opts.force ? undefined : isNull(signatureRequests.signedPdfKey)))
+    .where(inOrg(scope, signatureRequests, eq(signatureRequests.id, req.id), isNull(signatureRequests.signedPdfKey)))
     .returning({ id: signatureRequests.id });
   if (!u) {
     // Another process stored it first: use theirs.
@@ -357,6 +416,7 @@ export type SignResolution =
   | { state: "revision_changed"; orgName: string }
   | ({ state: "ok" } & SignDetail)
   | ({ state: "signed" } & SignDetail)
+  | { state: "access_ended"; orgName: string }
   | ({ state: "declined" } & SignDetail);
 
 /** Resolves a signing token. Never throws on bad input; returns a state for the page. */
@@ -383,7 +443,12 @@ export async function resolveSignature(token: string): Promise<SignResolution> {
     consentVersion: ESIGN_CONSENT_VERSION,
     createdBy: req.createdBy,
   };
-  if (req.status === "signed") return { state: "signed" as const, ...base };
+  if (req.status === "signed") {
+    // The signed copy stays reachable through the link for a limited time only.
+    const until = signedPublicAccessUntil(req.signedAt);
+    if (!until || until.getTime() < Date.now()) return { state: "access_ended", orgName: org.name };
+    return { state: "signed" as const, ...base };
+  }
   if (req.status === "declined") return { state: "declined", ...base };
   if (req.status === "revoked") return { state: "revoked", orgName: org.name };
   if (req.status === "expired" || (req.expiresAt && req.expiresAt.getTime() < Date.now())) return { state: "expired", orgName: org.name };
@@ -391,7 +456,11 @@ export async function resolveSignature(token: string): Promise<SignResolution> {
   return { state: "ok", ...base };
 }
 
-/** Counts a view; the first view (and then at most one per 5 minutes) is written to the audit trail. */
+/**
+ * Counts a view; the first view (and then at most one per 5 minutes) is written to the audit trail.
+ * Called from the signing page's client after hydration + a real interaction (POST), never on GET,
+ * so link scanners / unfurlers that fetch the URL don't mark the request "opened".
+ */
 export async function recordSignatureView(token: string, meta: PublicMeta) {
   const r = await resolveSignature(token);
   if (r.state !== "ok") return r;
@@ -451,6 +520,8 @@ function closedError(state: SignResolution["state"]): AppError {
       return new AppError("conflict", "This document has already been signed.");
     case "declined":
       return new AppError("conflict", "This request was already declined.");
+    case "access_ended":
+      return new AppError("conflict", "This document has already been signed.");
     default:
       return new AppError("conflict", "This request can no longer be signed.");
   }
@@ -460,8 +531,13 @@ function closedError(state: SignResolution["state"]): AppError {
  * Locks the request + revision and re-checks every precondition inside the transaction.
  * Returns the locked request row; throws if anything changed since `resolveSignature`.
  */
-async function lockOpen(tx: typeof db, r: Extract<SignResolution, { state: "ok" }>) {
-  const [req] = await tx.select().from(signatureRequests).where(and(eq(signatureRequests.id, r.request.id), eq(signatureRequests.orgId, r.org.id))).for("update");
+async function lockOpen(tx: typeof db, r: Extract<SignResolution, { state: "ok" }>, tokenHash: string) {
+  // The token is re-checked under the lock: a link rotated ("New link") after resolveSignature is dead.
+  const [req] = await tx
+    .select()
+    .from(signatureRequests)
+    .where(and(eq(signatureRequests.id, r.request.id), eq(signatureRequests.orgId, r.org.id), eq(signatureRequests.tokenHash, tokenHash)))
+    .for("update");
   if (!req) throw closedError("not_found");
   if (req.status !== "pending") throw closedError(req.status === "signed" ? "signed" : req.status === "declined" ? "declined" : req.status === "revoked" ? "revoked" : "expired");
   if (req.expiresAt && req.expiresAt.getTime() < Date.now()) throw closedError("expired");
@@ -498,21 +574,23 @@ export async function signDocument(token: string, input: z.input<typeof SignInpu
   if (r.state !== "ok") throw closedError(r.state);
   if (d.snapshotSha256 !== r.revision.snapshotSha256) throw new AppError("conflict", "The document changed while you were viewing it. Reload the page and review it again.");
   const sig = await validateSignaturePng(decodeSignatureDataUrl(d.signature));
-  const key = orgKey(r.org.id, "signatures", `${r.request.id}-${sig.sha256.slice(0, 16)}.png`);
+  // Unique per attempt: if this attempt loses a race it deletes only its own file, never the winner's.
+  const key = orgKey(r.org.id, "signatures", `${r.request.id}-${sig.sha256.slice(0, 16)}-${randomUUID()}.png`);
+  const tokenHash = hashSignToken(token);
   await storage().put(key, sig.png, "image/png");
   const consentText = r.consentText;
   const now = new Date();
   let signed: RequestRow;
   try {
     signed = await db.transaction(async (tx) => {
-      const req = await lockOpen(tx as unknown as typeof db, r);
+      const req = await lockOpen(tx as unknown as typeof db, r, tokenHash);
       const [u] = await tx
         .update(signatureRequests)
         .set({
           status: "signed", signedAt: now, typedName: d.typedName, signatureKey: key, signatureSha256: sig.sha256, consentVersion: ESIGN_CONSENT_VERSION,
           consentText, signerIp: meta.ip, signerUserAgent: meta.userAgent?.slice(0, 400) ?? null, signerTimezone: d.timezone, updatedAt: now,
         })
-        .where(and(eq(signatureRequests.id, req.id), eq(signatureRequests.orgId, r.org.id), eq(signatureRequests.status, "pending")))
+        .where(and(eq(signatureRequests.id, req.id), eq(signatureRequests.orgId, r.org.id), eq(signatureRequests.status, "pending"), eq(signatureRequests.tokenHash, tokenHash)))
         .returning();
       if (!u) throw closedError("signed");
       await tx
@@ -546,12 +624,13 @@ export async function declineSignature(token: string, input: z.input<typeof Decl
   if (r.state !== "ok") throw closedError(r.state);
   if (d.snapshotSha256 !== r.revision.snapshotSha256) throw new AppError("conflict", "The document changed while you were viewing it. Reload the page.");
   const now = new Date();
+  const tokenHash = hashSignToken(token);
   const u = await db.transaction(async (tx) => {
-    const req = await lockOpen(tx as unknown as typeof db, r);
+    const req = await lockOpen(tx as unknown as typeof db, r, tokenHash);
     const [u] = await tx
       .update(signatureRequests)
       .set({ status: "declined", declinedAt: now, declineReason: d.reason, signerIp: meta.ip, signerUserAgent: meta.userAgent?.slice(0, 400) ?? null, updatedAt: now })
-      .where(and(eq(signatureRequests.id, req.id), eq(signatureRequests.orgId, r.org.id), eq(signatureRequests.status, "pending")))
+      .where(and(eq(signatureRequests.id, req.id), eq(signatureRequests.orgId, r.org.id), eq(signatureRequests.status, "pending"), eq(signatureRequests.tokenHash, tokenHash)))
       .returning();
     if (!u) throw closedError("declined");
     await publicAudit(tx, r.org.id, "signature.decline", req.id, { projectId: r.document.projectId, documentId: r.document.id, revisionCode: r.revision.revisionCode, reason: d.reason }, meta.ip);

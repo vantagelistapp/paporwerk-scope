@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { and, eq } from "drizzle-orm";
@@ -19,6 +19,7 @@ import {
   resendSignatureRequest,
   resolveSignature,
   revokeSignatureRequest,
+  revokeSignedPublicAccess,
   signatureStatesByDocument,
   signDocument,
 } from "@/server/services/signatures";
@@ -126,6 +127,45 @@ describe("e-signature — races and closed links", () => {
     expect(signs.length).toBeLessThanOrEqual(1);
   });
 
+  it("a losing concurrent sign never deletes the winner's signature image", async () => {
+    const a = await makeTenant();
+    const { revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    const input = await signInput(revision.snapshotSha256); // identical PNG bytes in every attempt
+    const results = await Promise.allSettled([0, 1, 2].map(() => signDocument(token, input, meta)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const [s] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(s.status).toBe("signed");
+    expect(sha(await storage().get(s.signatureKey!))).toBe(s.signatureSha256);
+  });
+
+  it("a link rotated after it was resolved cannot sign or decline (token re-checked under the lock)", async () => {
+    const a = await makeTenant();
+    const { revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    const st = storage();
+    const put = st.put.bind(st);
+    const written: string[] = [];
+    // The signature image is stored between resolveSignature() and the locked transaction: rotate the link right there.
+    const spy = vi.spyOn(st, "put").mockImplementation(async (key: string, body: Buffer, type?: string) => {
+      if (key.includes("/signatures/")) {
+        written.push(key);
+        await resendSignatureRequest(a, request.id);
+      }
+      return put(key, body, type as never);
+    });
+    try {
+      await expect(signDocument(token, await signInput(revision.snapshotSha256), meta)).rejects.toThrow(/not valid/);
+    } finally {
+      spy.mockRestore();
+    }
+    const [s] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(s.status).toBe("pending");
+    expect(s.signatureKey).toBeNull();
+    expect(written).toHaveLength(1);
+    await expect(st.get(written[0])).rejects.toThrow(); // this attempt cleaned up its own file
+  });
+
   it("expired links cannot be signed; resend issues a new link and kills the old one", async () => {
     const a = await makeTenant();
     const { revision } = await approvedSow(a);
@@ -194,6 +234,104 @@ describe("e-signature — races and closed links", () => {
     await expect(createSignatureRequest(a, draft.revision.id, { signerName: "Pat Client" })).rejects.toThrow(/approved/);
     expect((await resolveSignature("short")).state).toBe("not_found");
     expect((await resolveSignature("x".repeat(43))).state).toBe("not_found");
+  });
+});
+
+describe("e-signature — signed PDF is evidence", () => {
+  it("never regenerates/overwrites a recorded signed PDF on download: missing or tampered → error + audit", async () => {
+    const a = await makeTenant();
+    const { revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    await signDocument(token, await signInput(revision.snapshotSha256), meta);
+    const [before] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(before.signedPdfKey).toBeTruthy();
+    const original = await storage().get(before.signedPdfKey!);
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await storage().put(before.signedPdfKey!, Buffer.from("%PDF-1.7 tampered"), "application/pdf");
+      await expect(getSignedPdf(a, request.id)).rejects.toThrow(/does not match/);
+      await storage().delete(before.signedPdfKey!);
+      await expect(getSignedPdf(a, request.id)).rejects.toThrow(/could not be read/);
+    } finally {
+      err.mockRestore();
+    }
+    const [after] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(after.signedPdfKey).toBe(before.signedPdfKey);
+    expect(after.signedPdfSha256).toBe(before.signedPdfSha256);
+    const ev = await db.select().from(auditEvents).where(and(eq(auditEvents.entityId, request.id), eq(auditEvents.action, "signature.signed_pdf_unavailable")));
+    expect(ev.map((e) => (e.metadata as { reason: string }).reason).sort()).toEqual(["hash_mismatch", "read_failed"]);
+    // Restoring the object makes downloads work again, with the original hash.
+    await storage().put(before.signedPdfKey!, original, "application/pdf");
+    expect((await getSignedPdf(a, request.id)).sha256).toBe(before.signedPdfSha256);
+  });
+
+  it("generates the signed PDF on download only when none was recorded yet", async () => {
+    const a = await makeTenant();
+    const { revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    await signDocument(token, await signInput(revision.snapshotSha256), meta);
+    await db.update(signatureRequests).set({ signedPdfKey: null, signedPdfSha256: null }).where(eq(signatureRequests.id, request.id));
+    const out = await getSignedPdf(a, request.id);
+    const [s] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(s.signedPdfSha256).toBe(out.sha256);
+    expect(sha(out.pdf)).toBe(out.sha256);
+  });
+});
+
+describe("e-signature — public link after signing", () => {
+  it("opening the link (GET render) does not count as a view; the client beacon does", async () => {
+    const a = await makeTenant();
+    const { revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    expect((await resolveSignature(token)).state).toBe("ok");
+    const [s] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(s.viewCount).toBe(0);
+    expect(s.firstViewedAt).toBeNull();
+    await recordSignatureView(token, meta);
+    const [v] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    expect(v.viewCount).toBe(1);
+  });
+
+  it("shows the signed copy for 30 days, then the link closes; contractor access is unaffected", async () => {
+    const a = await makeTenant();
+    const { document, revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client" });
+    await signDocument(token, await signInput(revision.snapshotSha256), meta);
+    expect((await listSignatureRequests(a, { documentId: document.id }))[0].req.publicLinkActive).toBe(true);
+    await db.update(signatureRequests).set({ signedAt: new Date(Date.now() - 29 * 864e5) }).where(eq(signatureRequests.id, request.id));
+    expect((await resolveSignature(token)).state).toBe("signed");
+    await db.update(signatureRequests).set({ signedAt: new Date(Date.now() - 31 * 864e5) }).where(eq(signatureRequests.id, request.id));
+    expect((await resolveSignature(token)).state).toBe("access_ended");
+    expect((await listSignatureRequests(a, { documentId: document.id }))[0].req.publicLinkActive).toBe(false);
+    expect((await getSignedPdf(a, request.id)).pdf.length).toBeGreaterThan(0);
+  });
+
+  it("the contractor can close the signed-copy link without touching the evidence", async () => {
+    const a = await makeTenant();
+    const { document, revision } = await approvedSow(a);
+    const { token, request } = await createSignatureRequest(a, revision.id, { signerName: "Pat Client", signerEmail: "pat@example.test" });
+    await signDocument(token, await signInput(revision.snapshotSha256), meta);
+    const [before] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    const pdfBefore = await getSignedPdf(a, request.id);
+    await expect(revokeSignedPublicAccess({ ...a, role: "viewer" }, request.id)).rejects.toThrow(/permission/);
+    const out = await revokeSignedPublicAccess(a, request.id);
+    expect(out).not.toHaveProperty("tokenHash");
+    expect(out.publicLinkActive).toBe(false);
+    expect((await resolveSignature(token)).state).toBe("not_found");
+    const [after] = await db.select().from(signatureRequests).where(eq(signatureRequests.id, request.id));
+    const { tokenHash: _b, updatedAt: _bu, ...evBefore } = before;
+    const { tokenHash: _a, updatedAt: _au, ...evAfter } = after;
+    void [_b, _bu, _a, _au];
+    expect(evAfter).toEqual(evBefore);
+    expect((await getSignedPdf(a, request.id)).sha256).toBe(pdfBefore.sha256);
+    expect((await listSignatureRequests(a, { documentId: document.id }))[0].state).toBe("signed");
+    const ev = await db.select().from(auditEvents).where(and(eq(auditEvents.entityId, request.id), eq(auditEvents.action, "signature.public_access_revoke")));
+    expect(ev).toHaveLength(1);
+    await revokeSignedPublicAccess(a, request.id); // idempotent
+    // Only signed requests: open ones use Revoke.
+    const other = await approvedSow(a);
+    const open = await createSignatureRequest(a, other.revision.id, { signerName: "Sam Client" });
+    await expect(revokeSignedPublicAccess(a, open.request.id)).rejects.toThrow(/Only a signed/);
   });
 });
 

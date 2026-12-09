@@ -2,13 +2,15 @@
 import { useRef, useState, useTransition } from "react";
 import { ImageOff, Upload } from "lucide-react";
 import { Button, Card, CardBody, FormError } from "@/components/ui";
-import { removeLogoAction, uploadLogoAction } from "@/app/app/more/company/actions";
+import { useRouter } from "next/navigation";
+import { removeLogoAction } from "@/app/app/more/company/actions";
 
 export function LogoUploader({ url, canEdit }: { url: string | null; canEdit: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(url);
+  const router = useRouter();
 
   const onFile = (f: File | undefined) => {
     if (!f) return;
@@ -16,9 +18,18 @@ export function LogoUploader({ url, canEdit }: { url: string | null; canEdit: bo
     const fd = new FormData();
     fd.set("logo", f);
     start(async () => {
-      const r = await uploadLogoAction(fd);
-      if (!r.ok) setError(r.error);
-      else setPreview(r.data.url);
+      // Route handler, not a Server Action: keeps the global action body limit small.
+      try {
+        const res = await fetch("/api/uploads/logo", { method: "POST", body: fd, credentials: "same-origin" });
+        const body = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
+        if (!res.ok || !body?.url) setError(body?.error ?? `Upload failed (${res.status})`);
+        else {
+          setPreview(body.url);
+          router.refresh();
+        }
+      } catch {
+        setError("No connection. Try again when you're online.");
+      }
       if (input.current) input.current.value = "";
     });
   };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classifyStatus, countQueue, flushable, ownerMatches, stampOwner, syncLabel, syncState, QUEUE_ORG_FIELD, QUEUE_USER_FIELD } from "@/lib/offline/queue-logic";
+import { classifyResponse, classifyStatus, countQueue, flushable, ownerMatches, stampOwner, syncLabel, syncState, QUEUE_ORG_FIELD, QUEUE_USER_FIELD } from "@/lib/offline/queue-logic";
 
 const me = { userId: "u1", orgId: "o1" };
 const other = { userId: "u2", orgId: "o1" };
@@ -9,6 +9,23 @@ describe("offline queue logic", () => {
     for (const s of [200, 201, 204, 409]) expect(classifyStatus(s)).toBe("done");
     for (const s of [0, 401, 408, 429, 500, 502, 503]) expect(classifyStatus(s)).toBe("retry");
     for (const s of [400, 403, 404, 413, 422]) expect(classifyStatus(s)).toBe("rejected");
+  });
+
+  it("treats a queue-owner mismatch (403 queue_owner) as held, other 403s as rejected", () => {
+    expect(classifyResponse(403, "queue_owner")).toBe("held");
+    expect(classifyResponse(403, "forbidden")).toBe("rejected");
+    expect(classifyResponse(403, null)).toBe("rejected");
+    expect(classifyResponse(401, "queue_owner")).toBe("retry");
+    expect(classifyResponse(200)).toBe("done");
+  });
+
+  it("the service worker mirrors classifyResponse", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(`${process.cwd()}/public/sw.js`, "utf8");
+    const body = src.slice(src.indexOf("function classify("), src.indexOf("function ownerMatches("));
+    const classify = new Function("QUEUE_OWNER_CODE", `${body}; return classify;`)("queue_owner") as (s: number, c?: string | null) => string;
+    for (const [s, c] of [[200, null], [409, null], [401, null], [403, "queue_owner"], [403, "forbidden"], [400, null], [503, null]] as const)
+      expect(classify(s, c)).toBe(classifyResponse(s, c));
   });
 
   it("matches owners: unstamped always, stamped only for the same user and org", () => {

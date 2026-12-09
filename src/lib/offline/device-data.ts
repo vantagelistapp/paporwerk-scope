@@ -126,8 +126,72 @@ export async function saveBootstrap(b: BootstrapPayload): Promise<void> {
   changed();
 }
 
+/* ─────────── identity freshness (before any queue flush) ─────────── */
+
+/**
+ * The identity in IndexedDB is only a hint: another account may have signed in since (another tab,
+ * a shared phone). Before the queue sends anything in a page load, the identity is confirmed once:
+ * either by the server-rendered app layout (`confirmIdentity`) or by GET /api/offline/bootstrap
+ * (`ensureIdentityFresh`). A 401 clears it (stamped captures are then held, not sent); a network
+ * failure keeps it (offline use).
+ */
+let confirmed = false;
+let refreshing: Promise<IdentityRefresh> | null = null;
+export type IdentityRefresh = "confirmed" | "signed_out" | "unreachable";
+
+/** Server-known identity for this page load (app layout). Replaces a stale/different stored identity. */
+export async function confirmIdentity(id: Omit<DeviceIdentity, "savedAt">): Promise<boolean> {
+  const changedIdentity = await saveIdentity(id);
+  confirmed = true;
+  return changedIdentity;
+}
+
+/** The session ended (401 from the server): forget the device identity so nothing is sent as it. */
+export async function identitySignedOut(): Promise<void> {
+  confirmed = false;
+  if (await getIdentity()) await clearDeviceUserData();
+}
+
+/**
+ * Confirms the stored identity with the server once per page load (single-flight; `force` re-checks).
+ * Resolves quickly when offline. Never throws.
+ */
+export function ensureIdentityFresh(opts: { force?: boolean; timeoutMs?: number } = {}): Promise<IdentityRefresh> {
+  if (confirmed && !opts.force) return Promise.resolve("confirmed");
+  if (refreshing && !opts.force) return refreshing;
+  const run = (async (): Promise<IdentityRefresh> => {
+    if (typeof fetch === "undefined" || (typeof navigator !== "undefined" && navigator.onLine === false)) return "unreachable";
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(() => ctl?.abort(), opts.timeoutMs ?? 6000);
+    try {
+      const res = await fetch("/api/offline/bootstrap", { credentials: "same-origin", cache: "no-store", signal: ctl?.signal });
+      if (res.status === 401) {
+        await identitySignedOut();
+        return "signed_out";
+      }
+      if (!res.ok) return "unreachable";
+      const body = (await res.json()) as BootstrapPayload;
+      if (!body?.identity?.userId || !body.identity.orgId) return "unreachable";
+      await saveIdentity(body.identity);
+      await saveBootstrap(body);
+      confirmed = true;
+      return "confirmed";
+    } catch {
+      return "unreachable";
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  refreshing = run;
+  void run.finally(() => {
+    if (refreshing === run) refreshing = null;
+  });
+  return run;
+}
+
 /** Logout: forget who was signed in and their project list. Queued captures are handled separately. */
 export async function clearDeviceUserData(): Promise<void> {
+  confirmed = false;
   const s = store();
   if (!s) return;
   await Promise.all([del("identity", s), del("projects", s), del("bootstrapAt", s), del("generatedAt", s)]).catch(() => undefined);

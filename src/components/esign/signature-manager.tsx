@@ -29,6 +29,9 @@ export interface SignatureRow {
   signerIp: string | null;
   signedPdfSha256: string | null;
   snapshotSha256: string;
+  /** Signed requests: the signer's link still serves the signed copy (30 days, unless ended). */
+  publicLinkActive?: boolean | null;
+  publicAccessUntil?: string | null;
 }
 
 type LinkResult = ActionResult<{ url: string; requestId: string }>;
@@ -37,7 +40,7 @@ type RequestInput = { signerName: string; signerEmail: string; signerPhone: stri
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 
 /** Link card shown once after a request / resend: copy, native share sheet, SMS / email via the user's own apps. */
-function LinkCard({ url, signerName, docLabel, phone, email, orgName }: { url: string; signerName: string; docLabel: string; phone: string | null; email: string | null; orgName: string }) {
+export function LinkCard({ url, signerName, docLabel, phone, email, orgName }: { url: string; signerName: string; docLabel: string; phone: string | null; email: string | null; orgName: string }) {
   const [copied, setCopied] = useState(false);
   const text = `Hi ${signerName.split(" ")[0]}, please review and sign the ${docLabel} from ${orgName}: ${url}`;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -101,6 +104,7 @@ export function SignatureManager({
   requestAction,
   resendAction,
   revokeAction,
+  endLinkAction,
 }: {
   docId: string;
   revisionId: string;
@@ -115,6 +119,7 @@ export function SignatureManager({
   requestAction: (docId: string, revisionId: string, input: RequestInput) => Promise<LinkResult>;
   resendAction: (docId: string, requestId: string, expiresInDays: number | null) => Promise<LinkResult>;
   revokeAction: (docId: string, requestId: string) => Promise<ActionResult<null>>;
+  endLinkAction?: (docId: string, requestId: string) => Promise<ActionResult<null>>;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -161,6 +166,16 @@ export function SignatureManager({
     setError(null);
     start(async () => {
       const r = await revokeAction(docId, row.id);
+      if (!r.ok) setError(r.error);
+      router.refresh();
+    });
+  };
+  const endLink = (row: SignatureRow) => {
+    if (!endLinkAction) return;
+    if (!window.confirm(`Close ${row.signerName}'s link to the signed copy? They will no longer be able to download it from the link. The signature record and your copy are not affected.`)) return;
+    setError(null);
+    start(async () => {
+      const r = await endLinkAction(docId, row.id);
       if (!r.ok) setError(r.error);
       router.refresh();
     });
@@ -215,6 +230,16 @@ export function SignatureManager({
                     content sha256 {r.snapshotSha256.slice(0, 12)}
                     {r.signedPdfSha256 ? ` · signed pdf ${r.signedPdfSha256.slice(0, 12)}` : ""}
                   </p>
+                  <p className="text-xs text-muted" data-testid="signed-link-status">
+                    {r.publicLinkActive
+                      ? `Client's link shows the signed copy until ${fmt(r.publicAccessUntil ?? null)}.`
+                      : "Client's link to the signed copy is closed."}
+                  </p>
+                  {canEdit && r.publicLinkActive && endLinkAction ? (
+                    <Button variant="ghost" size="md" onClick={() => endLink(r)} disabled={pending} aria-label={`Close the signed-copy link for ${r.signerName}`}>
+                      <XCircle className="size-4" /> Close client link
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
               {r.state === "declined" ? <p className="rounded-lg bg-danger-soft p-2.5 text-[13px]">Declined {fmt(r.declinedAt)}{r.declineReason ? `: “${r.declineReason}”` : " (no reason given)"}</p> : null}

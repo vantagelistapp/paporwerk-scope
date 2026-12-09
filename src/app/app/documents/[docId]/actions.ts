@@ -5,7 +5,7 @@ import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import { approveRevision, prepareExportRevision, regenerate, type ExportToggles } from "@/server/services/documents";
 import { createShareLink, revokeShareLink } from "@/server/services/sharing";
-import { createSignatureRequest, resendSignatureRequest, revokeSignatureRequest } from "@/server/services/signatures";
+import { createSignatureRequest, resendSignatureRequest, revokeSignatureRequest, revokeSignedPublicAccess } from "@/server/services/signatures";
 import { env } from "@/server/env";
 
 function reval(docId: string) {
@@ -103,6 +103,16 @@ export async function revokeSignatureAction(docId: string, requestId: string): P
   return toResult(async () => {
     const ctx = await requireCtx();
     const r = await revokeSignatureRequest(ctx, requestId);
+    revalSignature(docId, r.projectId);
+    return null;
+  });
+}
+
+/** Ends the signer's link access to a signed copy (before the 30-day window closes). Evidence is unchanged. */
+export async function revokeSignedLinkAction(docId: string, requestId: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const r = await revokeSignedPublicAccess(ctx, requestId);
     revalSignature(docId, r.projectId);
     return null;
   });

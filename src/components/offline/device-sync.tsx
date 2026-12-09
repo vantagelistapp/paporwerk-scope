@@ -3,13 +3,14 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { startQueueAutoFlush } from "@/lib/offline/queue";
-import { getBootstrapAt, getRecentProjects, saveBootstrap, saveIdentity, type BootstrapPayload } from "@/lib/offline/device-data";
+import { confirmIdentity, getBootstrapAt, getRecentProjects, identitySignedOut, saveBootstrap, type BootstrapPayload } from "@/lib/offline/device-data";
 
 const STALE_MS = 5 * 60 * 1000;
 
 /**
  * Mounted in the signed-in app layout. Keeps this device ready for offline capture:
- *  - records who is signed in (queued captures are stamped with it),
+ *  - records who is signed in (server-rendered; replaces any other account's identity + project list
+ *    before the queue flushes — queued captures are stamped with it),
  *  - mirrors recent projects + areas into IndexedDB (GET /api/offline/bootstrap, no-store): at most
  *    every 5 min, or right away when the user opens a project the device doesn't have yet,
  *  - runs the upload queue's auto-flush on every app screen (online / tab visible / 30 s),
@@ -23,12 +24,13 @@ export function OfflineDeviceSync({ userId, orgId, role, canCapture }: { userId:
     let cancelled = false;
     const run = async () => {
       try {
-        const changed = await saveIdentity({ userId, orgId, role, canCapture });
+        const changed = await confirmIdentity({ userId, orgId, role, canCapture });
         startQueueAutoFlush();
         if (cancelled || !navigator.onLine) return;
         const missing = openProject ? !(await getRecentProjects()).some((p) => p.id === openProject) : false;
         if (!changed && !missing && Date.now() - (await getBootstrapAt()) < STALE_MS) return;
         const res = await fetch("/api/offline/bootstrap", { credentials: "same-origin", cache: "no-store" });
+        if (res.status === 401) return void (await identitySignedOut());
         if (!res.ok || cancelled) return;
         const body = (await res.json()) as BootstrapPayload;
         if (body.identity?.userId !== userId || body.identity?.orgId !== orgId) return;

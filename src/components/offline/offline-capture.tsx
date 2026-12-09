@@ -16,7 +16,7 @@ import { maybeDownscale, newClientId, PHOTO_UPLOAD_ENDPOINT } from "@/components
 import { useDraft } from "@/components/capture/drafts";
 import { useRecorder, micPrecheck, type RecordedChunk } from "@/components/capture/use-recorder";
 import { SyncPill } from "@/components/capture/sync-pill";
-import { getIdentity, getRecentProjects, onDeviceDataChange, type DeviceIdentity, type OfflineProject } from "@/lib/offline/device-data";
+import { ensureIdentityFresh, getIdentity, getRecentProjects, onDeviceDataChange, type DeviceIdentity, type OfflineProject } from "@/lib/offline/device-data";
 import { queueAndSend, useUploadQueue, type SendOutcome, type UploadResult } from "@/lib/offline/queue";
 import { submitMeasurement } from "./measure-queue";
 import { QueuedItemsList, queuedDetail, type SyncedEntry } from "./queued-items";
@@ -70,9 +70,13 @@ export function OfflineCaptureShell() {
       setIdentity(i);
       setProjects(p);
       const wanted = new URLSearchParams(location.search).get("project") ?? readLS(LAST_PROJECT_KEY);
-      setProjectIdState((cur) => cur ?? (wanted && p.some((x) => x.id === wanted) ? wanted : null));
+      // A project of a previous account (identity switched) is never kept selected.
+      setProjectIdState((cur) => (cur && p.some((x) => x.id === cur) ? cur : wanted && p.some((x) => x.id === wanted) ? wanted : null));
     };
-    void load();
+    // When online, confirm who is signed in first: if another account signed in since this device
+    // last synced, its identity replaces the stored one and the previous account's projects are
+    // dropped before anything is shown. Offline, the stored identity is used.
+    void ensureIdentityFresh({ timeoutMs: 4000 }).then(load);
     const off = onDeviceDataChange(() => void load());
     return () => {
       alive = false;

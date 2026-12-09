@@ -411,12 +411,66 @@ export const changeOrders = pgTable(
     reasonDetail: text("reason_detail"),
     description: text("description"),
     scheduleImpactDays: integer("schedule_impact_days"),
-    status: text("status").notNull().default("draft"), // draft | issued | acknowledged | declined | void
+    // draft | issued ("Sent") | acknowledged (client reviewed, NOT approved) | approved | declined | void
+    status: text("status").notNull().default("draft"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    /** client_signature | internal (owner/admin-approved, no client signature) | paper (client signed outside the app) */
+    approvalMethod: text("approval_method"),
+    approvalNote: text("approval_note"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** Price locked at approval (decimal strings; signed: credits negative). */
+    approvedSubtotal: money("approved_subtotal"),
+    approvedTax: money("approved_tax"),
+    approvedTotal: money("approved_total"),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    voidReason: text("void_reason"),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number)],
+);
+
+/**
+ * Contract baseline: the approved scope items + price snapshot captured when a Scope of Work
+ * revision is approved (source "approved") or client-signed (source "signed"). One ACTIVE row per
+ * project; older rows are kept as "superseded". A signed baseline is locked: later SOW approvals
+ * do not replace it (changes go through change orders).
+ */
+export const contractBaselines = pgTable(
+  "contract_baselines",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id").references(() => documents.id, { onDelete: "set null" }),
+    revisionId: uuid("revision_id").references(() => documentRevisions.id, { onDelete: "set null" }),
+    revisionCode: text("revision_code"),
+    source: text("source").notNull().default("approved"), // approved | signed
+    status: text("status").notNull().default("active"), // active | superseded
+    items: jsonb("items").notNull(), // BaselineItem[] (src/lib/calc/contract.ts)
+    settings: jsonb("settings").notNull(), // PricingSettings used for the snapshot
+    currency: text("currency").notNull().default("USD"),
+    subtotal: money("subtotal").notNull().default("0"),
+    discount: money("discount").notNull().default("0"),
+    tax: money("tax").notNull().default("0"),
+    total: money("total").notNull().default("0"),
+    pricedCount: integer("priced_count").notNull().default(0),
+    itemCount: integer("item_count").notNull().default(0),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    capturedBy: uuid("captured_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("contract_baselines_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("contract_baselines_active_uq").on(t.projectId).where(sql`status = 'active'`),
+  ],
 );
 
 export const scopeItems = pgTable(
@@ -468,6 +522,12 @@ export const scopeItems = pgTable(
     // Change-order credit line (work removed from contract scope). Priced positively by the
     // engine and subtracted from totals (src/lib/calc/signed.ts). Always false for base scope.
     isCredit: boolean("is_credit").notNull().default(false),
+    /** Change-order lines only: add | remove | modify (relative to the contract baseline). */
+    coChange: text("co_change"),
+    /** Change-order lines only: the base-scope / baseline item this line changes or was copied from. */
+    sourceItemId: uuid("source_item_id"),
+    /** Change-order "modify" lines: baseline quantity; the line's quantity is |new − baseline|. */
+    baselineQuantity: qty("baseline_quantity"),
     /** Set when the item was produced by "Draft scope" (an unapproved suggestion until userConfirmedAt). */
     draftRunId: uuid("draft_run_id").references(() => aiDraftRuns.id, { onDelete: "set null" }),
     /** Extractor confidence 0..1 for drafted items (null for manual/template items). */

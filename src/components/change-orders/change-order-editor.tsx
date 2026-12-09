@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { Ban, CheckCircle2, Copy, FileText, ImagePlus, Lock, Plus, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, ClipboardPen, Copy, FileText, HardHat, ImagePlus, Lock, Plus, Trash2, XCircle } from "lucide-react";
 import { Badge, Button, Card, CardBody, CardHeader, Field, FormError, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { ActionResult } from "@/server/action";
@@ -15,25 +15,30 @@ import { Sheet } from "@/components/pricing/sheet";
 import { PricingSummary } from "@/components/pricing/summary";
 import { clientLine, isPricedClient, type ClientItem, type ItemPatch } from "@/components/pricing/types";
 import { useAutosave } from "@/components/pricing/use-autosave";
+import type { BaselineItem } from "@/lib/calc/contract";
 import { CO_REASON_LABELS, CO_STATUS_META, coNumber } from "./labels";
+import { BaselineLineCard, ChangeChip, ContractItemsSheet, DeltaAmount, FieldItemsSheet, type BaselineChange, type FieldItem } from "./contract-lines";
+import { SignoffPanel, type HistoryRow, type SignoffActions, type SignoffCo, type SignoffSignature } from "./signoff-panel";
 
 export interface CoView {
   id: string; number: number; title: string; reason: string | null; reasonDetail: string | null; description: string | null;
   scheduleImpactDays: number | null; status: string;
 }
 export interface PhotoThumb { id: string; thumbUrl: string; caption: string | null }
-export interface BaseItem { id: string; proposedAction: string; locationLabel: string | null; quantity: string; unit: string }
+export type BaseItem = FieldItem;
 export interface AckView { id: string; response: string; signerName: string; signerEmail: string | null; comment: string | null; createdAt: string; revisionCode: string; documentId: string }
-type CoStatus = "issued" | "acknowledged" | "declined" | "void" | "draft";
+export interface LineMetaView { change: "add" | "remove" | "modify"; sourceItemId: string | null; baselineQuantity: string | null; newQuantity: string | null }
+export type CoLineView = ClientItem & { meta: LineMetaView };
 
-export interface CoActions {
+export interface CoActions extends Omit<SignoffActions, "setStatus"> {
   update: (input: Record<string, unknown>) => Promise<ActionResult<null>>;
-  setStatus: (status: CoStatus) => Promise<ActionResult<string>>;
-  remove: () => Promise<ActionResult<null>>;
-  addLine: (input: { proposedAction: string; areaId?: string | null; quantity?: string; unit?: string; isCredit?: boolean }) => Promise<ActionResult<ClientItem>>;
-  copyLines: (ids: string[], mode: "add" | "credit") => Promise<ActionResult<ClientItem[]>>;
+  setStatus: SignoffActions["setStatus"];
+  addLine: (input: { proposedAction: string; areaId?: string | null; quantity?: string; unit?: string; isCredit?: boolean }) => Promise<ActionResult<CoLineView>>;
+  copyLines: (ids: string[], mode: "add" | "credit") => Promise<ActionResult<CoLineView[]>>;
+  baselineChanges: (changes: BaselineChange[]) => Promise<ActionResult<CoLineView[]>>;
+  setNewQuantity: (itemId: string, q: string) => Promise<ActionResult<CoLineView>>;
   updateLineText: (itemId: string, text: string) => Promise<ActionResult<null>>;
-  updateLinePricing: (itemId: string, patch: ItemPatch) => Promise<ActionResult<ClientItem>>;
+  updateLinePricing: (itemId: string, patch: ItemPatch) => Promise<ActionResult<CoLineView>>;
   removeLine: (itemId: string) => Promise<ActionResult<null>>;
   linkPhoto: (itemId: string, photoId: string, linked: boolean) => Promise<ActionResult<null>>;
 }
@@ -41,21 +46,24 @@ export interface CoActions {
 const DETAILS_KEY = "__details";
 
 export function ChangeOrderEditor({
-  co: initialCo, initialLines, settings, currency, areas, baseItems, projectPhotos, initialLinks, acks, documentCount, canEdit, actions, documentHref,
+  co: initialCo, signoff: initialSignoff, initialLines, settings, currency, areas, baseline, fieldItems, baseItems, projectPhotos, initialLinks, acks, signatures, history,
+  canEdit, canApproveInternal, signaturesEnabled, signerDefaults, orgName, actions, documentHref,
 }: {
-  co: CoView; initialLines: ClientItem[]; settings: PricingSettings; currency: string; areas: { id: string; name: string }[];
-  baseItems: BaseItem[]; projectPhotos: PhotoThumb[]; initialLinks: Record<string, string[]>; acks: AckView[]; documentCount: number;
-  canEdit: boolean; actions: CoActions; documentHref: string;
+  co: CoView; signoff: SignoffCo; initialLines: CoLineView[]; settings: PricingSettings; currency: string; areas: { id: string; name: string }[];
+  baseline: { revisionCode: string | null; source: string; items: BaselineItem[] } | null; fieldItems: FieldItem[]; baseItems: BaseItem[];
+  projectPhotos: PhotoThumb[]; initialLinks: Record<string, string[]>; acks: AckView[]; signatures: SignoffSignature[]; history: HistoryRow[];
+  canEdit: boolean; canApproveInternal: boolean; signaturesEnabled: boolean; signerDefaults: { signerName: string; signerEmail: string; signerPhone: string }; orgName: string;
+  actions: CoActions; documentHref: string | null;
 }) {
   const [co, setCo] = useState(initialCo);
   const [lines, setLines] = useState(initialLines);
   const [links, setLinks] = useState(initialLinks);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const [addOpen, setAddOpen] = useState(false);
-  const [copyOpen, setCopyOpen] = useState(false);
+  const [sheet, setSheet] = useState<null | "add" | "contract" | "field" | "copy">(null);
   const [photoFor, setPhotoFor] = useState<string | null>(null);
   const editable = canEdit && co.status === "draft";
+  const baselineById = useMemo(() => new Map((baseline?.items ?? []).map((i) => [i.id, i])), [baseline]);
 
   const save = useCallback(
     async (key: string, patch: Record<string, unknown>) => {
@@ -69,6 +77,7 @@ export function ChangeOrderEditor({
   const result = useMemo(() => priceSignedDocument(lines.filter(isPricedClient).map(clientLine), settings), [lines, settings]);
   const pricedById = useMemo(() => new Map<string, PricedLine>(result.lines.map((l) => [l.id, l])), [result]);
   const photoById = useMemo(() => new Map(projectPhotos.map((p) => [p.id, p])), [projectPhotos]);
+  const taken = useMemo(() => new Set(lines.filter((l) => l.meta.change !== "add" && l.meta.sourceItemId).map((l) => l.meta.sourceItemId!)), [lines]);
 
   const changeDetails = (patch: Partial<CoView>) => {
     setCo((c) => ({ ...c, ...patch }));
@@ -85,29 +94,160 @@ export function ChangeOrderEditor({
       if (!r.ok) setError(r.error);
       else then?.(r.data);
     });
-  const setStatus = async (s: CoStatus) => {
+  const flushAll = async () => {
     await Promise.all([DETAILS_KEY, ...lines.map((l) => l.id)].map((k) => autosave.flush(k)));
-    run(() => actions.setStatus(s), (st) => setCo((c) => ({ ...c, status: st })));
   };
 
   const st = CO_STATUS_META[co.status] ?? CO_STATUS_META.draft;
   const unpriced = lines.filter((l) => !l.pricingEnabled).length;
+  const adds = lines.filter((l) => !l.isCredit).length;
+
+  const lineFooter = (l: CoLineView) =>
+    editable || (links[l.id] ?? []).length ? (
+      <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface-2/60 px-4 py-2">
+        {(links[l.id] ?? []).map((pid) => {
+          const p = photoById.get(pid);
+          return p ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={pid} src={p.thumbUrl} alt={p.caption ?? "Linked photo"} className="size-14 rounded-lg border border-border object-cover" />
+          ) : null;
+        })}
+        {editable ? (
+          <>
+            <Button variant="ghost" size="sm" className="h-11" onClick={() => setPhotoFor(l.id)}><ImagePlus className="size-4" /> Photos</Button>
+            {l.meta.change === "add" ? (
+              <LineTextEditor initial={l.proposedAction} onSave={(t) => run(() => actions.updateLineText(l.id, t), () => setLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, proposedAction: t } : x))))} />
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-11 text-danger"
+              onClick={() => {
+                if (confirm("Remove this line from the change order?")) run(() => actions.removeLine(l.id), () => setLines((ls) => ls.filter((x) => x.id !== l.id)));
+              }}
+            >
+              <Trash2 className="size-4" /> Remove
+            </Button>
+          </>
+        ) : null}
+      </div>
+    ) : null;
 
   return (
-    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
       <div className="space-y-5 pb-24 lg:pb-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-sm text-muted">{coNumber(co.number)}</span>
+          <span className="font-mono text-sm font-semibold text-muted">{coNumber(co.number)}</span>
           <Badge tone={st.tone}>{st.label}</Badge>
           <span className="ml-auto"><SaveIndicator state={autosave.state} error={autosave.error} onRetry={autosave.retry} /></span>
         </div>
         <FormError message={error} />
-        {!editable && canEdit && co.status !== "draft" ? (
+        {!editable && canEdit && co.status !== "draft" && co.status !== "approved" && co.status !== "void" ? (
           <div className="flex items-start gap-2.5 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
             <Lock className="mt-0.5 size-4 shrink-0" />
-            <p>This change order is {st.label.toLowerCase()}, so its content is locked to match what the customer saw.{co.status === "issued" || co.status === "declined" ? " Return it to draft to make changes, then issue a new revision." : ""}</p>
+            <p>This change order is {st.label.toLowerCase()}, so its content is locked to match what the client saw. Return it to draft to make changes, then send it again.</p>
           </div>
         ) : null}
+
+        {/* Net change (mobile-first summary) */}
+        <Card className="lg:hidden">
+          <CardBody className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs text-muted">Net change to contract</p>
+              <DeltaAmount value={co.status === "approved" && initialSignoff.approvedTotal ? initialSignoff.approvedTotal : result.total} currency={currency} className="text-2xl" />
+            </div>
+            <div className="text-right text-xs text-muted">
+              <p>{lines.length} line{lines.length === 1 ? "" : "s"} · {lines.length - unpriced} priced</p>
+              {co.scheduleImpactDays ? <p>{co.scheduleImpactDays > 0 ? "+" : ""}{co.scheduleImpactDays} day{Math.abs(co.scheduleImpactDays) === 1 ? "" : "s"}</p> : null}
+            </div>
+          </CardBody>
+        </Card>
+
+        {/* Lines */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Changes ({lines.length})</h2>
+          </div>
+          {editable ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {baseline ? (
+                <Button variant="secondary" className="justify-start" onClick={() => setSheet("contract")} disabled={!baseline.items.length}><ClipboardPen className="size-4" /> Change contract item</Button>
+              ) : (
+                <Button variant="secondary" className="justify-start" onClick={() => setSheet("copy")} disabled={baseItems.length === 0}><Copy className="size-4" /> From scope</Button>
+              )}
+              {baseline ? (
+                <Button variant="secondary" className="justify-start" onClick={() => setSheet("field")}><HardHat className="size-4" /> New field items{fieldItems.length ? ` (${fieldItems.length})` : ""}</Button>
+              ) : null}
+              <Button className="justify-start" onClick={() => setSheet("add")}><Plus className="size-4" /> Add new work</Button>
+            </div>
+          ) : null}
+          {editable && !baseline ? (
+            <p className="text-xs text-muted">No approved contract yet — approve the Scope of Work to price changes against it. You can still add work and credits.</p>
+          ) : null}
+          {lines.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-border-strong px-4 py-8 text-center text-sm text-muted">
+              Add new work, change a contract quantity, or remove a contract item. Each line shows its price change against the contract.
+            </p>
+          ) : null}
+          {lines.map((l) => {
+            const priced = pricedById.get(l.id) ?? null;
+            const b = l.meta.sourceItemId ? baselineById.get(l.meta.sourceItemId) : undefined;
+            if (l.meta.change !== "add" && (b || l.meta.baselineQuantity !== null)) {
+              return (
+                <BaselineLineCard
+                  key={l.id}
+                  text={b?.proposedAction ?? l.proposedAction}
+                  location={l.locationLabel}
+                  unit={l.unit || null}
+                  change={l.meta.change}
+                  baselineQuantity={l.meta.baselineQuantity}
+                  newQuantity={l.meta.newQuantity}
+                  delta={priced?.total ?? null}
+                  priced={l.pricingEnabled}
+                  currency={currency}
+                  editable={editable && l.meta.change === "modify"}
+                  onNewQuantity={async (q) => {
+                    const r = await actions.setNewQuantity(l.id, q);
+                    if (!r.ok) return r.error;
+                    setLines((ls) => ls.map((x) => (x.id === l.id ? r.data : x)));
+                    return null;
+                  }}
+                  footer={lineFooter(l)}
+                />
+              );
+            }
+            return (
+              <div key={l.id} className="overflow-hidden rounded-2xl">
+                <div className="flex items-center justify-between gap-2 rounded-t-2xl border border-b-0 border-border bg-surface-2/60 px-4 py-2">
+                  <ChangeChip change={l.isCredit ? "remove" : "add"} />
+                  <span className="flex items-baseline gap-1.5"><DeltaAmount value={priced?.total ?? null} currency={currency} priced={l.pricingEnabled} className="text-sm" /><span className="text-[11px] text-subtle">vs contract</span></span>
+                </div>
+                <div className="[&>div]:rounded-t-none">
+                  <LineEditor item={l} priced={priced} settings={settings} currency={currency} canEdit={editable} showCredit onChange={(p) => changeLine(l.id, p)} />
+                </div>
+                {lineFooter(l) ? <div className="-mt-px overflow-hidden rounded-b-2xl border border-t-0 border-border">{lineFooter(l)}</div> : null}
+              </div>
+            );
+          })}
+        </section>
+
+        <SignoffPanel
+          co={{ ...initialSignoff, status: co.status }}
+          lineCount={lines.length}
+          total={result.total}
+          currency={currency}
+          canEdit={canEdit}
+          canApproveInternal={canApproveInternal}
+          signaturesEnabled={signaturesEnabled}
+          defaults={signerDefaults}
+          orgName={orgName}
+          signatures={signatures}
+          history={history}
+          actions={actions}
+          beforeAction={flushAll}
+          onStatus={(s) => setCo((c) => ({ ...c, status: s }))}
+          documentHref={documentHref}
+        />
 
         {/* Details */}
         <Card>
@@ -123,7 +263,7 @@ export function ChangeOrderEditor({
                   {Object.entries(CO_REASON_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </Select>
               </Field>
-              <Field label="Schedule impact (days)" htmlFor="co-days" hint="Use a negative number if the change shortens the schedule.">
+              <Field label="Schedule impact (days)" htmlFor="co-days" hint="Negative if the change shortens the schedule.">
                 <Input
                   id="co-days"
                   inputMode="numeric"
@@ -147,65 +287,10 @@ export function ChangeOrderEditor({
           </CardBody>
         </Card>
 
-        {/* Lines */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">Lines ({lines.length})</h2>
-            {editable ? (
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setCopyOpen(true)} disabled={baseItems.length === 0}><Copy className="size-4" /> From scope</Button>
-                <Button onClick={() => setAddOpen(true)}><Plus className="size-4" /> Add line</Button>
-              </div>
-            ) : null}
-          </div>
-          {lines.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-border-strong px-4 py-8 text-center text-sm text-muted">
-              Add the work being added — or copy items from the original scope as additions or credits (work removed).
-            </p>
-          ) : null}
-          {lines.map((l) => (
-            <div key={l.id} className="space-y-0">
-              <LineEditor item={l} priced={pricedById.get(l.id) ?? null} settings={settings} currency={currency} canEdit={editable} showCredit onChange={(p) => changeLine(l.id, p)} />
-              <div className="-mt-2 rounded-b-2xl border border-t-0 border-border bg-surface-2/60 px-4 pt-4 pb-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  {(links[l.id] ?? []).map((pid) => {
-                    const p = photoById.get(pid);
-                    return p ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img key={pid} src={p.thumbUrl} alt={p.caption ?? "Linked photo"} className="size-14 rounded-lg border border-border object-cover" />
-                    ) : null;
-                  })}
-                  {editable ? (
-                    <>
-                      <Button variant="ghost" size="sm" className="h-11" onClick={() => setPhotoFor(l.id)}><ImagePlus className="size-4" /> Photos</Button>
-                      <LineTextEditor initial={l.proposedAction} onSave={(t) => run(() => actions.updateLineText(l.id, t), () => setLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, proposedAction: t } : x))))} />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="ml-auto h-11 text-danger"
-                        onClick={() => {
-                          if (confirm("Remove this line from the change order?")) run(() => actions.removeLine(l.id), () => setLines((ls) => ls.filter((x) => x.id !== l.id)));
-                        }}
-                      >
-                        <Trash2 className="size-4" /> Remove
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          ))}
-        </section>
-
-        {/* Customer responses */}
-        <Card>
-          <CardHeader title="Customer acknowledgment" description="Responses recorded from shared change-order documents." />
-          <CardBody>
-            {acks.length === 0 ? (
-              <p className="text-sm text-muted">
-                No responses yet. {documentCount === 0 ? "Generate the change order document, approve it and share it with the customer to request acknowledgment." : "Share an approved revision with the customer to request acknowledgment."}
-              </p>
-            ) : (
+        {acks.length ? (
+          <Card>
+            <CardHeader title="Client responses" description="Responses recorded on shared change-order links (a review, not a price approval)." />
+            <CardBody>
               <ul className="space-y-3">
                 {acks.map((a) => (
                   <li key={a.id} className="flex gap-3">
@@ -218,9 +303,9 @@ export function ChangeOrderEditor({
                   </li>
                 ))}
               </ul>
-            )}
-          </CardBody>
-        </Card>
+            </CardBody>
+          </Card>
+        ) : null}
       </div>
 
       <aside className="space-y-4 lg:sticky lg:top-16 lg:self-start">
@@ -231,59 +316,45 @@ export function ChangeOrderEditor({
           pricedCount={lines.length - unpriced}
           itemCount={lines.length}
           warningCount={result.lines.reduce((a, l) => a + l.warnings.length, 0)}
-          footer={
-            <div className="space-y-2 border-t border-border pt-3">
-              {co.status !== "void" ? (
-                <Link href={documentHref} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-[15px] font-medium text-brand-fg hover:bg-brand-hover">
-                  <FileText className="size-4" /> Generate change order document
-                </Link>
-              ) : null}
-              <p className="text-xs text-subtle">Prices appear on the document only if you choose to include them.</p>
-            </div>
-          }
+          footer={<p className="border-t border-border pt-3 text-xs text-subtle">{adds} addition{adds === 1 ? "" : "s"}, {lines.length - adds} credit{lines.length - adds === 1 ? "" : "s"}. Same tax and markup rules as the estimate.</p>}
         />
-        {canEdit ? (
-          <Card>
-            <CardBody className="space-y-2">
-              <h3 className="text-sm font-semibold">Status</h3>
-              {co.status === "draft" ? (
-                <Button className="w-full" disabled={pending || lines.length === 0} onClick={() => setStatus("issued")}><Send className="size-4" /> Mark as issued</Button>
-              ) : null}
-              {co.status === "declined" ? (
-                <Button className="w-full" disabled={pending} onClick={() => setStatus("issued")}><Send className="size-4" /> Re-issue</Button>
-              ) : null}
-              {co.status === "issued" ? (
-                <>
-                  <p className="text-xs text-muted">Customer responded outside the app (e.g. signed on paper)? Record it:</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="secondary" disabled={pending} onClick={() => setStatus("acknowledged")}><CheckCircle2 className="size-4" /> Acknowledged</Button>
-                    <Button variant="secondary" disabled={pending} onClick={() => setStatus("declined")}><XCircle className="size-4" /> Declined</Button>
-                  </div>
-                </>
-              ) : null}
-              {co.status === "issued" || co.status === "declined" ? (
-                <Button variant="ghost" className="w-full" disabled={pending} onClick={() => setStatus("draft")}><RotateCcw className="size-4" /> Return to draft</Button>
-              ) : null}
-              {co.status !== "void" ? (
-                <Button variant="ghost" className="w-full text-warning" disabled={pending} onClick={() => { if (confirm("Void this change order? It stays on record but no longer counts.")) void setStatus("void"); }}><Ban className="size-4" /> Void</Button>
-              ) : null}
-              {(co.status === "draft" || co.status === "void") && documentCount === 0 ? (
-                <Button variant="ghost" className="w-full text-danger" disabled={pending} onClick={() => { if (confirm("Delete this change order and its lines permanently?")) run(() => actions.remove()); }}><Trash2 className="size-4" /> Delete</Button>
-              ) : null}
-            </CardBody>
-          </Card>
-        ) : null}
       </aside>
 
-      <AddLineSheet open={addOpen} onClose={() => setAddOpen(false)} areas={areas} onAdd={async (input) => {
+      <AddLineSheet open={sheet === "add"} onClose={() => setSheet(null)} areas={areas} onAdd={async (input) => {
           setError(null);
           const r = await actions.addLine(input);
           if (!r.ok) return r.error;
           setLines((l) => [...l, r.data]);
-          setAddOpen(false);
+          setSheet(null);
           return null;
         }} />
-      <CopySheet open={copyOpen} onClose={() => setCopyOpen(false)} items={baseItems} pending={pending} onCopy={(ids, mode) => run(() => actions.copyLines(ids, mode), (rows) => { setLines((l) => [...l, ...rows]); setCopyOpen(false); })} />
+      {baseline ? (
+        <ContractItemsSheet
+          open={sheet === "contract"}
+          onClose={() => setSheet(null)}
+          items={baseline.items}
+          taken={taken}
+          revisionCode={baseline.revisionCode}
+          currency={currency}
+          onSubmit={async (changes) => {
+            const r = await actions.baselineChanges(changes);
+            if (!r.ok) return r.error;
+            setLines((l) => [...l, ...r.data]);
+            setSheet(null);
+            return null;
+          }}
+        />
+      ) : null}
+      <FieldItemsSheet
+        open={sheet === "field"}
+        onClose={() => setSheet(null)}
+        items={fieldItems}
+        title="New field items"
+        intro="Scope items captured after the contract was approved. Added work is copied into this change order; your scope stays as is."
+        pending={pending}
+        onAdd={(ids) => run(() => actions.copyLines(ids, "add"), (rows) => { setLines((l) => [...l, ...rows]); setSheet(null); })}
+      />
+      <CopySheet open={sheet === "copy"} onClose={() => setSheet(null)} items={baseItems} pending={pending} onCopy={(ids, mode) => run(() => actions.copyLines(ids, mode), (rows) => { setLines((l) => [...l, ...rows]); setSheet(null); })} />
       <Sheet open={photoFor !== null} onClose={() => setPhotoFor(null)} title="Link photos" wide>
         {projectPhotos.length === 0 ? (
           <p className="text-sm text-muted">This project has no photos yet. Add photos in the Photos tab, then link them here.</p>

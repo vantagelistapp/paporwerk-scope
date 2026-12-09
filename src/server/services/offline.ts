@@ -4,10 +4,10 @@ import { db } from "@/server/db";
 import { areas, projects, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { canEdit } from "@/server/context";
-import { forbidden } from "@/server/errors";
+import { AppError } from "@/server/errors";
 import { inOrg } from "@/server/tenancy";
 import { WALKTHROUGH_MODES } from "@/app/app/projects/[id]/capture/_context";
-import { QUEUE_ORG_FIELD, QUEUE_USER_FIELD } from "@/lib/offline/queue-logic";
+import { QUEUE_ORG_FIELD, QUEUE_OWNER_CODE, QUEUE_USER_FIELD } from "@/lib/offline/queue-logic";
 
 /** How many recent projects are mirrored to the device for offline capture. */
 export const OFFLINE_RECENT_PROJECTS = 15;
@@ -64,6 +64,16 @@ export async function offlineBootstrap(ctx: OrgContext): Promise<OfflineBootstra
   };
 }
 
+/**
+ * 403 with `code: "queue_owner"`: the offline queue treats it as "held" (kept, synced when the right
+ * account signs back in), not as a rejection the user has to deal with.
+ */
+export class QueueOwnerError extends AppError {
+  readonly apiCode = QUEUE_OWNER_CODE;
+  constructor() {
+    super("forbidden", "This capture was saved on this device by a different account. Sign in as that account to sync it, or discard it.");
+  }
+}
 
 /**
  * Rejects a queued capture that was saved on this device by a different user or in a different
@@ -79,5 +89,5 @@ export function assertQueueOwner(ctx: OrgContext, fields: { get(name: string): u
   const user = read(QUEUE_USER_FIELD);
   const org = read(QUEUE_ORG_FIELD);
   if ((user && user !== ctx.userId) || (org && org !== ctx.orgId))
-    throw forbidden("This capture was saved on this device by a different account. Sign in as that account to sync it, or discard it.");
+    throw new QueueOwnerError();
 }
