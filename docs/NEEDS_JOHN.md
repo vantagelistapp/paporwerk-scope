@@ -26,3 +26,24 @@ Updated as each feature lands. Everything below is optional to merge the code; e
 ## 5. Change orders
 - Confirm policy: approving a Scope of Work sets the contract baseline (locked once the client signs); "Internal approval, no client signature" is owner/admin only; "Client signed on paper" can be recorded by any member.
 - CO log export is CSV only (no PDF yet) — say if you want a PDF.
+
+## 6. Stripe billing (built, OFF, test mode only)
+- Approve billing before anything is switched on. Test-mode setup is in `docs/BILLING_SETUP.md`: create Solo/Pro/Business monthly prices in the Stripe **test** dashboard, save Customer Portal settings, add webhook `<APP_URL>/api/billing/webhook`, then set `BILLING_ENABLED=true`, `STRIPE_SECRET_KEY` (sk_test_…), `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO/PRO/BUSINESS` in Railway. Test with card 4242 4242 4242 4242.
+- Live keys are refused unless you also set `BILLING_LIVE_APPROVED=true` (only after legal/tax review; `/terms` still says "not yet billed").
+- **Important today:** with billing off, every company is on Free, which has no change orders, e-signatures, share links, team or company templates. To use them on the live site, comp your own company: `npx tsx scripts/set-plan.ts <org-id> business` (shown as "Complimentary").
+- Decisions: over-limit projects after a downgrade stay fully usable (limits only block new ones); billing can be managed by Admins as well as Owners (`billing.manage` in `src/lib/permissions.ts`).
+
+## 7. Team roles
+- Roles: Owner, Admin, Estimator, Field tech (assigned projects only, never sees prices), Viewer. Team is a Business-plan feature.
+- Invites are links you copy/share (no emails are sent). Password resets: no email provider is set up, so an owner/admin uses Team → "Reset link" for a member. Email reset is behind `RESET_EMAIL_ENABLED` (off; needs an email provider, which costs money).
+- Decisions: field techs can't open documents at all (no price-free document view yet); someone signed in with a different email can accept an invite after an explicit confirmation (needed for Apple private-relay emails).
+- Real-device check of the invite share sheet on iOS/Android.
+
+## 8. Trade templates
+- 26 built-in templates in 17 trade groups, with safety wording (asbestos/lead exclusions, 811, permits, RRP, mold licensing). Worth a skim by someone in each trade.
+- Decision: company templates are available on Pro and Business (Pro is sold with "Advanced templates"). Say if it should be Business only.
+
+## Not done anywhere yet
+- Nothing has been tested on a real phone (mic, offline mode, signature drawing, share sheets).
+- Legal review of /privacy and /terms (still open from before).
+- Merging PR #1 deploys everything to the live site; migrations 0002–0012 run automatically and are additive.

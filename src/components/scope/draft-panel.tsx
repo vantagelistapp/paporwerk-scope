@@ -17,7 +17,7 @@ export interface DraftRunClient {
   progress: { step: number; total: number; label: string } | null;
   engine: string | null;
   fallbackReason: string | null;
-  summary: { sources: number; items: number; highConfidence: number; fieldChecks: number; dropped: number; kept: number; clarifications: string[] } | null;
+  summary: { sources: number; items: number; highConfidence: number; fieldChecks: number; dropped: number; kept: number; unchanged?: number; clarifications: string[] } | null;
   error: string | null;
   costMicros: number;
 }
@@ -175,7 +175,7 @@ export function DraftPanel({
                 </Select>
               </label>
               <Button onClick={onDraft} disabled={pending || !!active || !!nothing} size="lg" className="w-full sm:w-auto" data-testid="draft-scope-button">
-                {active ? <Loader2 className="size-5 animate-spin" /> : <Sparkles className="size-5" />} Draft scope with AI
+                {active ? <Loader2 className="size-5 animate-spin" /> : <Sparkles className="size-5" />} {mode === "ai" ? "Draft scope with AI" : "Draft scope"}
               </Button>
             </div>
             {visionAvailable && (
@@ -210,6 +210,7 @@ export function DraftPanel({
             Drafted {run.summary.items} suggestion{run.summary.items === 1 ? "" : "s"} from {run.summary.sources} source{run.summary.sources === 1 ? "" : "s"}
             {run.engine && !run.engine.startsWith("rules") ? ` with AI (${usd(run.costMicros)})` : " with the built-in engine"}
             {run.summary.kept ? ` · kept ${run.summary.kept} you already reviewed` : ""}
+            {run.summary.unchanged ? ` · ${run.summary.unchanged} already in your scope` : ""}
             {run.summary.dropped ? ` · ${run.summary.dropped} AI suggestion${run.summary.dropped === 1 ? "" : "s"} discarded (not found in your notes)` : ""}.
           </p>
         )}

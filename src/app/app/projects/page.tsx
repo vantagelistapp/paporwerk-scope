@@ -74,8 +74,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                   </p>
                 )}
                 <div className="mt-3 flex gap-4 text-sm text-muted">
-                  <span className="inline-flex items-center gap-1.5"><ClipboardList className="size-4" /> {r.itemCount} items</span>
-                  <span className="inline-flex items-center gap-1.5"><Camera className="size-4" /> {r.photoCount} photos</span>
+                  <span className="inline-flex items-center gap-1.5"><ClipboardList className="size-4" /> {r.itemCount} {r.itemCount === 1 ? "item" : "items"}</span>
+                  <span className="inline-flex items-center gap-1.5"><Camera className="size-4" /> {r.photoCount} {r.photoCount === 1 ? "photo" : "photos"}</span>
                   {crew.get(r.project.id)?.length ? <span className="ml-auto"><AvatarStack names={crew.get(r.project.id)!.map((c) => c.name)} max={3} /></span> : null}
                 </div>
               </Link>

@@ -2,7 +2,7 @@
  * E2E: "Draft scope" with AI OFF (default config) against a running PRODUCTION server.
  *   npm run build && APP_SECRET=… APP_URL=http://localhost:3100 PORT=3100 npm start &
  *   BASE=http://localhost:3100 node tests/e2e/ai-draft.mjs
- * Flow: register → project → two typed notes → Scope → "Draft scope with AI" (built-in engine) →
+ * Flow: register → project → two typed notes → Scope → "Draft scope" (built-in engine) →
  * progress → suggestions → accept → items confirmed; then More → AI drafting toggle and the usage meter.
  * Never calls a paid API (no keys; AI_DRAFTING_ENABLED unset).
  * Screenshots → $OUT (default /mnt/project-files/paporwerk-scope/features/ai-drafting/).
@@ -78,7 +78,20 @@ try {
   console.warn("progress state finished before screenshot");
 }
 await page.getByTestId("draft-done").waitFor({ timeout: 30000 });
-await page.getByTestId("draft-suggestions").waitFor({ timeout: 15000 });
+/* Saving typed notes already ran the built-in engine per capture, so the first draft finds nothing new
+   and must say so instead of silently showing zero suggestions. */
+const firstDone = await page.getByTestId("draft-done").innerText();
+if (!/already in your scope/.test(firstDone)) fail(`first draft should report existing items: ${firstDone}`);
+await page.screenshot({ path: shot("02b-already-in-scope.png") });
+{
+  const p0 = new pg.Pool({ connectionString: DB });
+  await p0.query("delete from scope_items where project_id = $1 and draft_run_id is null", [pid]);
+  await p0.end();
+}
+await page.reload();
+await page.getByTestId("draft-preview").waitFor({ timeout: 10000 });
+await page.getByTestId("draft-scope-button").click();
+await page.getByTestId("draft-suggestions").waitFor({ timeout: 30000 });
 const count = await page.getByTestId("draft-suggestion").count();
 if (count < 4) fail(`expected ≥4 suggestions, got ${count}`);
 await page.screenshot({ path: shot("03-suggestions-review.png"), fullPage: true });

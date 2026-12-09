@@ -63,6 +63,8 @@ export interface DraftSummary {
   fieldChecks: number;
   dropped: number;
   kept: number;
+  /** Suggestions skipped because the same item is already in the scope. */
+  unchanged?: number;
   replaced: number;
   clarifications: string[];
   engines: string[];
@@ -404,7 +406,7 @@ export async function executeDraftRun(runId: string): Promise<void> {
     await setProgress(ctx, run.id, { step: 4, total: 4, label: "Saving suggestions" });
     const saved = await persistCandidates(ctx, run, g.sources, dedupeCandidates(candidates));
     const summary: DraftSummary = {
-      sources: g.sources.length, items: saved.items, highConfidence: saved.high, fieldChecks: saved.fieldChecks, dropped, kept: saved.kept, replaced: saved.replaced,
+      sources: g.sources.length, items: saved.items, highConfidence: saved.high, fieldChecks: saved.fieldChecks, dropped, kept: saved.kept, replaced: saved.replaced, unchanged: saved.unchanged,
       clarifications: [...new Set(clarifications)].slice(0, 20), engines: [...engines],
     };
     const engine = [...engines].join("+") || rulesProvider.id;
