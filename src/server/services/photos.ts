@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { db } from "@/server/db";
 import { annotations, areas, observations, photos, projects, punchItemPhotos, punchItems, scopeItemPhotos, scopeItems, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertRole } from "@/server/context";
+import { assertOwnCapture, assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
 import { invalid, limitReached, notFound } from "@/server/errors";
@@ -316,6 +316,7 @@ export const UpdatePhotoInput = z.object({
 export async function updatePhoto(ctx: OrgContext, id: string, input: z.input<typeof UpdatePhotoInput>): Promise<Photo> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, photos, id, "Photo");
+  assertOwnCapture(ctx, cur.createdBy, "photos");
   const d = UpdatePhotoInput.parse(input);
   const set: Partial<typeof photos.$inferInsert> = {};
   if (d.caption !== undefined) set.caption = d.caption;
@@ -462,6 +463,7 @@ export async function getAnnotation(ctx: OrgContext, photoId: string): Promise<A
 export async function saveAnnotations(ctx: OrgContext, photoId: string, shapesInput: unknown): Promise<Annotation | null> {
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
+  assertOwnCapture(ctx, p.createdBy, "photos");
   const shapes: AnnotationShape[] = parseAnnotationShapes(shapesInput);
   if (!shapes.length) {
     await clearAnnotations(ctx, photoId);
@@ -489,6 +491,7 @@ export async function saveAnnotations(ctx: OrgContext, photoId: string, shapesIn
 export async function clearAnnotations(ctx: OrgContext, photoId: string): Promise<void> {
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
+  assertOwnCapture(ctx, p.createdBy, "photos");
   const [prev] = await db.delete(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).returning();
   if (prev?.renderedKey) await storage().delete(prev.renderedKey).catch(() => undefined);
   if (prev) await audit(ctx, "photo.annotations_clear", { type: "photo", id: photoId }, { projectId: p.projectId });

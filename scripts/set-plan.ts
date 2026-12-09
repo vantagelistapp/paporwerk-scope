@@ -5,6 +5,8 @@
  * plan ∈ free | solo | pro | business. Uses DATABASE_URL (defaults to the dev DB).
  * Refuses when the org has a live Stripe subscription (its webhooks would overwrite the change)
  * unless --force is given; cancel the subscription in Stripe first. See docs/BILLING_SETUP.md.
+ * A comped (operator-set, non-free) org can't start Stripe Checkout; setting it back to `free`
+ * clears the comp so the org can buy a plan itself.
  */
 import { Pool } from "pg";
 import { PLAN_IDS } from "../src/lib/plans";

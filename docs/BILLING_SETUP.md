@@ -115,6 +115,22 @@ subscription (the next webhook would overwrite the change) unless you add `--for
 subscription in Stripe first instead. Find an org id with
 `select id, name, plan from organizations where name ilike '%acme%';`.
 
+A comped org (operator-set, any plan but Free) can't start Stripe Checkout — the Plan page says
+"Your plan is complimentary". To let it buy a plan itself, clear the comp with
+`npx tsx scripts/set-plan.ts <orgId> free`.
+
+Billing safety rules (enforced in `src/server/billing/index.ts`):
+- Before a new Checkout Session, the org's previous open session is expired and Stripe is asked for
+  any live subscription of the customer (refused if one exists).
+- If a second checkout still completes while the org has a live subscription, the org is NOT
+  re-pointed: a `billing.duplicate_subscription` audit event is written and the newer subscription
+  is cancelled via the API (`billing.duplicate_subscription_canceled`). If that cancel fails, a
+  `billing.duplicate_subscription_review` event (`needsManualReview: true`) is written and an error
+  logged — cancel/refund it by hand in the Stripe dashboard.
+- `customer.subscription.*` events re-fetch the subscription from Stripe and apply its current
+  state (a transient fetch failure returns 500 so Stripe retries).
+- `STRIPE_TRIAL_DAYS` applies only to an org's first ever subscription (`first_subscribed_at`).
+
 Why a script and not an in-app "operator" screen (e.g. `OPERATOR_EMAILS`)? It needs no new
 privileged web surface that could be abused if an account were compromised, is already audited, and
 comps are rare. An in-app admin screen can be added later if comps become frequent.

@@ -156,7 +156,14 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         </p>
       </div>
 
-      {billing.enabled && billing.canManage && !billing.hasLiveSubscription && purchasable.length > 0 && (
+      {billing.enabled && billing.complimentary && (
+        <Notice tone="info" icon={<Info className="mt-0.5 size-5 shrink-0" />} testId="complimentary">
+          <strong className="font-semibold">Your plan is complimentary.</strong> There&apos;s nothing to buy here. If you&apos;d like to switch to a paid plan,{" "}
+          <Link href="/support" className="font-semibold underline underline-offset-2">contact support</Link>.
+        </Notice>
+      )}
+
+      {billing.enabled && billing.canManage && !billing.hasLiveSubscription && !billing.complimentary && purchasable.length > 0 && (
         <Section title="Upgrade" className="mt-8">
           <UpgradeChooser plans={purchasable} trialDays={billing.trialDays} />
         </Section>

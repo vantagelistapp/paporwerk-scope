@@ -37,9 +37,18 @@ export async function createUserWithOrg(d: { name: string; email: string; passwo
   });
 }
 
-/** The org a user lands in after signing in: their oldest membership. */
+/**
+ * The org a user lands in after signing in: the one they last used (users.last_org_id, set on
+ * login, org switch and invite acceptance) while that membership still exists, else their oldest.
+ */
 export async function primaryOrgId(userId: string): Promise<string | null> {
-  const [m] = await db.select({ orgId: memberships.orgId }).from(memberships).where(eq(memberships.userId, userId)).orderBy(memberships.createdAt).limit(1);
+  const [m] = await db
+    .select({ orgId: memberships.orgId })
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(eq(memberships.userId, userId))
+    .orderBy(sql`(${memberships.orgId} = ${users.lastOrgId}) is true desc`, memberships.createdAt)
+    .limit(1);
   return m?.orgId ?? null;
 }
 

@@ -274,6 +274,8 @@ export interface ProjectSummary {
 export async function getProjectSummary(ctx: OrgContext, id: string): Promise<ProjectSummary> {
   await owned(ctx, projects, id, "Project");
   const o = ctx.orgId;
+  // Field techs can't open documents, so they don't get a count of them either.
+  const docs = can(ctx, "documents.view") ? sql`true` : sql`false`;
   const r = await db.execute<Record<keyof ProjectSummary, string | number>>(sql`
     select
       (select count(*) from areas where org_id = ${o} and project_id = ${id}) as "areas",
@@ -281,7 +283,7 @@ export async function getProjectSummary(ctx: OrgContext, id: string): Promise<Pr
       (select count(*) from scope_items where org_id = ${o} and project_id = ${id} and change_order_id is null and status <> 'excluded') as "scopeItems",
       (select count(*) from scope_items where org_id = ${o} and project_id = ${id} and needs_review = true and status <> 'excluded') as "needsReview",
       (select count(*) from photos where org_id = ${o} and project_id = ${id}) as "photos",
-      (select count(*) from documents where org_id = ${o} and project_id = ${id}) as "documents",
+      (select count(*) from documents where org_id = ${o} and project_id = ${id} and ${docs}) as "documents",
       (select count(*) from walkthroughs where org_id = ${o} and project_id = ${id} and status = 'in_progress') as "openWalkthroughs"`);
   const row = r.rows[0];
   return {
@@ -349,6 +351,8 @@ export async function homeStats(ctx: OrgContext): Promise<HomeStats> {
   // Field techs: counts cover only their assigned projects (and no documents — they can't open them).
   const scoped = projectScopeSql(ctx, sql`p.id`);
   const docs = can(ctx, "documents.view") ? sql`true` : sql`false`;
+  // Customers & properties are office data (customers.view); field techs get zero, not the org total.
+  const custs = can(ctx, "customers.view") ? sql`true` : sql`false`;
   const r = await db.execute<Record<keyof HomeStats, string | number>>(sql`
     select
       (select count(*) from projects p where p.org_id = ${o} and p.status = 'active' and ${scoped}) as "activeProjects",
@@ -358,8 +362,8 @@ export async function homeStats(ctx: OrgContext): Promise<HomeStats> {
         where si.org_id = ${o} and p.status = 'active' and si.needs_review = true and si.status <> 'excluded' and ${scoped}) as "needsReview",
       (select count(*) from documents d join projects p on p.id = d.project_id and p.org_id = ${o}
         where d.org_id = ${o} and p.status <> 'archived' and ${scoped} and ${docs}) as "reports",
-      (select count(*) from properties where org_id = ${o}) as "properties",
-      (select count(*) from customers where org_id = ${o}) as "customers"`);
+      (select count(*) from properties where org_id = ${o} and ${custs}) as "properties",
+      (select count(*) from customers where org_id = ${o} and ${custs}) as "customers"`);
   const row = r.rows[0];
   return {
     activeProjects: Number(row.activeProjects), scopeItems: Number(row.scopeItems), needsReview: Number(row.needsReview),

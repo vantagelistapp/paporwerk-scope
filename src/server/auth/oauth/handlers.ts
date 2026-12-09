@@ -122,12 +122,14 @@ export async function oauthCallback(req: NextRequest, providerRaw: string): Prom
       return redirectTo(`/app/more/account?linked=${provider}`);
     }
 
-    const r = await resolveOAuthSignIn(profile, { registrationOpen: env().REGISTRATION_OPEN, ip });
+    const next = safeNext(flow.next);
+    const inviteToken = /^\/invite\/([A-Za-z0-9_-]{20,100})$/.exec(next)?.[1] ?? null;
+    const r = await resolveOAuthSignIn(profile, { registrationOpen: env().REGISTRATION_OPEN, ip, inviteToken });
     // Never carry a pre-existing session across a login (fixation / account switching on shared devices).
     await destroySession();
     await createSession(r.userId, r.orgId);
-    // A new account that came from a team invite goes back to the invite to join that team.
-    const next = safeNext(flow.next);
+    // A new account created from a valid invite has already joined that team.
+    if (r.joinedViaInvite) return redirectTo("/app?joined=1");
     return redirectTo(r.created && !next.startsWith("/invite/") ? "/app?welcome=1" : next);
   } catch (e) {
     if (e instanceof OAuthSignInError) return errorRedirect(flow.from, e.code, provider);

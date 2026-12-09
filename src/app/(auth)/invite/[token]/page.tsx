@@ -65,9 +65,9 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
             <div className="space-y-4">
               <p className="text-sm text-muted">
                 Signed in as <span className="font-medium text-text">{session.user.email}</span>.
-                {mismatch && <> This invitation was sent to {inv.email}; it will be added to the account you&apos;re signed in with.</>}
+                {mismatch && <> This invitation was sent to {inv.email}. If you join, it will be added to the account you&apos;re signed in with.</>}
               </p>
-              <AcceptInviteButton token={token} orgName={inv.orgName!} />
+              <AcceptInviteButton token={token} orgName={inv.orgName!} mismatch={mismatch ? { invited: inv.email!, account: session.user.email } : null} />
               <p className="text-center text-sm text-muted">
                 Not you? <Link href={`/login?next=${encodeURIComponent(next)}`} className="font-medium text-brand underline underline-offset-2">Sign in with another account</Link>
               </p>

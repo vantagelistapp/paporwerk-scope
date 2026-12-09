@@ -7,13 +7,14 @@ import { AppError } from "@/server/errors";
 import { acceptInvitation, acceptInvitationWithNewAccount } from "@/server/services/team";
 
 /** Signed-in user (password, Apple or Google) accepts: joins the team and switches into it. */
-export async function acceptInviteAction(token: string): Promise<ActionResult> {
+export async function acceptInviteAction(token: string, confirmEmailMismatch = false): Promise<ActionResult> {
   const s = await getSession();
   if (!s) redirect(`/login?next=${encodeURIComponent(`/invite/${token}`)}`);
   const ip = await clientIp();
   const r = await toResult(async () => {
     if (!(await rateLimit(`invite-accept:${ip ?? "unknown"}`, 20, 15 * 60e3))) throw new AppError("limit", "Too many attempts. Please wait a few minutes.");
-    const { orgId } = await acceptInvitation(token, s.user.id, ip);
+    // A different signed-in email needs the explicit confirmation from the page (audited as emailMismatch).
+    const { orgId } = await acceptInvitation(token, s.user.id, ip, { confirmEmailMismatch: confirmEmailMismatch === true });
     await destroySession();
     await createSession(s.user.id, orgId);
   });

@@ -27,6 +27,8 @@ export interface MeasurementResponse {
   duplicate: boolean;
   measurement: { id: string; value: string; unit: string; label: string };
   item: { id: string; proposedAction: string } | null;
+  /** Saved without applying (the person can't edit scope items). */
+  applySkipped?: boolean;
 }
 
 export async function submitMeasurement(opts: {

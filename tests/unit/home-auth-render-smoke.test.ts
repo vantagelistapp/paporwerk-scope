@@ -27,7 +27,8 @@ describe("home + auth UI smoke render", () => {
   });
   it("forgot-password page is honest and links to support", () => {
     const html = renderToString(createElement(ForgotPasswordPage));
-    expect(html).toContain("isn&#x27;t available yet");
+    expect(html).toContain("Password reset emails aren&#x27;t set up yet — ask your company owner or admin");
+    expect(html).toContain("More → Team");
     expect(html).toContain('href="/support"');
   });
   it("greeting renders a neutral fallback on the server", () => {

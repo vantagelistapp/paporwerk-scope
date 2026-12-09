@@ -26,6 +26,8 @@ export default async function MeasurePage({ params, searchParams }: { params: Pr
         items={clientItems}
         measurements={measurements.map(toClientMeasurement)}
         canEdit={can(ctx, "capture") && project.status !== "archived"}
+        canApply={can(ctx, "scope.edit")}
+        ownOnlyUserId={can(ctx, "scope.edit") ? null : ctx.userId}
         initialItemId={clientItems.some((i) => i.id === sp.item) ? (sp.item as string) : null}
       />
     </div>

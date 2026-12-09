@@ -34,6 +34,14 @@ export function assertCan(ctx: Pick<OrgContext, "role" | "actualRole">, p: Permi
   if (!can(ctx, p)) throw forbidden(message);
 }
 
+/**
+ * Field techs may only change or delete captures they made themselves (recordings, transcripts and
+ * typed notes, measurements, photo edits). Everyone else is unaffected.
+ */
+export function assertOwnCapture(ctx: Pick<OrgContext, "role" | "actualRole" | "userId">, createdBy: string | null | undefined, what = "capture") {
+  if (effectiveRole(ctx) === "field_tech" && createdBy !== ctx.userId) throw forbidden(`Field techs can only change or delete their own ${what}.`);
+}
+
 /** True when the person only sees the projects they're assigned to (field techs). */
 export const isProjectRestricted = (ctx: Partial<Pick<OrgContext, "role" | "actualRole">>) =>
   !!ctx.role && !roleCan(ctx.actualRole ?? ctx.role, "projects.viewAll");

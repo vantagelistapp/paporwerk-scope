@@ -67,6 +67,8 @@ async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
       duplicate: out.duplicate,
       measurement: { id: m.id, projectId: m.projectId, label: m.label, value: m.value, unit: m.unit, areaId: m.areaId, scopeItemId: m.scopeItemId },
       item: out.item ? { id: out.item.id, proposedAction: out.item.proposedAction } : null,
+      // Field techs can't apply to scope items: the measurement was saved unapplied instead.
+      applySkipped: !!out.applySkipped,
     },
     { status: out.duplicate ? 200 : 201 },
   );

@@ -24,18 +24,23 @@ import { SyncPill } from "./sync-pill";
  * New measurements go through the offline queue (POST /api/capture/measurement, idempotent per
  * clientId), so they're kept on the device and synced later when there's no connection.
  */
-export function MeasureScreen({ projectId, areas: initialAreas, items, measurements, canEdit, initialItemId }: {
+export function MeasureScreen({ projectId, areas: initialAreas, items, measurements, canEdit, canApply, ownOnlyUserId, initialItemId }: {
   projectId: string;
   areas: AreaOpt[];
   items: ClientItem[];
   measurements: ClientMeasurement[];
   canEdit: boolean;
+  /** May apply measurements to scope items (scope.edit). Field techs only record measurements. */
+  canApply: boolean;
+  /** Set for field techs: they may only delete measurements they recorded. */
+  ownOnlyUserId: string | null;
   initialItemId: string | null;
 }) {
   const router = useRouter();
   const [notice, setNotice] = useNotice();
   const { areas, areaId, setAreaId, addArea } = useCaptureArea(projectId, initialAreas);
-  const [itemId, setItemId] = useState<string>(initialItemId ?? "");
+  const [itemId, setItemId] = useState<string>(canApply ? (initialItemId ?? "") : "");
+  const canDelete = (m: ClientMeasurement) => canEdit && (!ownOnlyUserId || m.createdBy === ownOnlyUserId);
   const [open, setOpen] = useState(canEdit);
   const [sheetKey, setSheetKey] = useState(0);
   const [pending, start] = useTransition();
@@ -74,7 +79,7 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
 
       {canEdit ? (
         <div className="space-y-3">
-          <label className="block space-y-1.5">
+          {canApply ? <label className="block space-y-1.5">
             <span className="block text-sm font-medium text-text">Apply to scope item (optional)</span>
             <Select value={itemId} onChange={(e) => setItemId(e.target.value)}>
               <option value="">Don’t apply — just record it</option>
@@ -85,7 +90,7 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
                 </option>
               ))}
             </Select>
-          </label>
+          </label> : <p className="text-sm text-muted">Measurements are saved to this area. Your estimator applies them to scope items.</p>}
           <Button size="xl" className="w-full" onClick={openSheet}>
             <Calculator className="size-5" /> New measurement
           </Button>
@@ -126,7 +131,7 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
                       </Link>
                     ) : null}
                   </div>
-                  {canEdit ? (
+                  {canDelete(m) ? (
                     <button
                       type="button"
                       aria-label="Delete measurement"
@@ -163,6 +168,7 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
         item={item}
         measurements={measurements}
         canEdit={canEdit}
+        canDelete={canDelete}
         onCreate={async (input, applyTo) => {
           const out = await submitMeasurement({ projectId, input, areaId, applyTo, itemName: applyTo ? itemName(applyTo.itemId) : null });
           if (out.state === "rejected") {
@@ -175,6 +181,11 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
             return { ok: true };
           }
           const b = out.body as MeasurementResponse;
+          if (b.applySkipped) {
+            setNotice({ tone: "ok", text: `Saved ${qtyStr(b.measurement.value)} ${unitShort(b.measurement.unit)} — your estimator will apply it to the scope item` });
+            router.refresh();
+            return { ok: true };
+          }
           setNotice({ tone: "ok", text: b.item ? `Applied ${qtyStr(b.measurement.value)} ${unitShort(b.measurement.unit)} to “${b.item.proposedAction}”` : `Saved ${qtyStr(b.measurement.value)} ${unitShort(b.measurement.unit)}` });
           router.refresh();
           return { ok: true };

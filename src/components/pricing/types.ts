@@ -55,6 +55,7 @@ export interface ClientMeasurement {
   status: string;
   scopeItemId: string | null;
   areaId: string | null;
+  createdBy: string | null;
 }
 
 /** Trim NUMERIC "12.5000" → "12.5"; null → "". */
@@ -111,6 +112,7 @@ export function toClientMeasurement(m: typeof measurements.$inferSelect): Client
     status: m.status,
     scopeItemId: m.scopeItemId,
     areaId: m.areaId,
+    createdBy: m.createdBy,
   };
 }
 

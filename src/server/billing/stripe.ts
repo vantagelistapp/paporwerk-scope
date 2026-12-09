@@ -30,14 +30,14 @@ export function encodeForm(params: Record<string, Param>): string {
 
 export async function stripeRequest<T = Record<string, unknown>>(
   cfg: Pick<BillingConfig, "enabled" | "secretKey">,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   params: Record<string, Param> = {},
   opts: { idempotencyKey?: string } = {},
 ): Promise<T> {
   if (!cfg.enabled || !cfg.secretKey) throw new StripeError(0, "billing_disabled", "Billing is not enabled");
   const body = method === "POST" ? encodeForm(params) : undefined;
-  const qs = method === "GET" && Object.keys(params).length ? `?${encodeForm(params)}` : "";
+  const qs = method !== "POST" && Object.keys(params).length ? `?${encodeForm(params)}` : "";
   const res = await fetch(`${STRIPE_API_BASE}${path}${qs}`, {
     method,
     headers: {

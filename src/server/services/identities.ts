@@ -7,9 +7,10 @@ import type { OrgContext } from "@/server/context";
 import { audit } from "@/server/audit";
 import { hashPassword } from "@/server/auth/crypto";
 import { rateLimit } from "@/server/auth/rate-limit";
-import { invalid, notFound } from "@/server/errors";
+import { AppError, invalid, notFound } from "@/server/errors";
 import type { OAuthProfile, OAuthProviderId } from "@/server/auth/oauth/providers";
 import { createUserWithOrg, primaryOrgId } from "./accounts";
+import { createUserFromInvitation, previewInvitation } from "./team";
 
 /**
  * Sign in with Apple / Google: account resolution and linked-identity management.
@@ -29,7 +30,7 @@ export class OAuthSignInError extends Error {
   }
 }
 
-export interface OAuthSignInResult { userId: string; orgId: string; created: boolean; linked: boolean }
+export interface OAuthSignInResult { userId: string; orgId: string; created: boolean; linked: boolean; joinedViaInvite?: boolean }
 
 const findIdentity = async (provider: OAuthProviderId, subject: string) =>
   (await db.select().from(userIdentities).where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, subject))).limit(1))[0];
@@ -81,7 +82,7 @@ function displayName(p: OAuthProfile): string {
  *  3. Otherwise create user + org (needs REGISTRATION_OPEN, a verified email, and the same per-IP
  *     sign-up limit as the email/password form).
  */
-export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrationOpen: boolean; ip?: string | null }): Promise<OAuthSignInResult> {
+export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrationOpen: boolean; ip?: string | null; inviteToken?: string | null }): Promise<OAuthSignInResult> {
   const p = normalizeProfile(input);
   const known = await findIdentity(p.provider, p.subject);
   if (known) {
@@ -108,12 +109,15 @@ export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrati
     return { userId: existing.id, orgId, created: false, linked: true };
   }
 
+  // A new user who came from a team invite joins that team directly: no company of their own.
+  if (opts.inviteToken && p.emailVerified) {
+    const joined = await signUpViaInvite(p, opts.inviteToken, opts.ip);
+    if (joined) return joined;
+  }
+
   if (!opts.registrationOpen) throw new OAuthSignInError("registration_closed", "Registration is currently closed.");
   if (!p.emailVerified) throw new OAuthSignInError("email_unverified", "The provider hasn't verified this email address.");
-  // Same per-IP sign-up limit as registerAction (only a NEW account counts against it). The HTTP
-  // callback always passes `ip` (null → "unknown"); omitting it is for internal/test callers only.
-  if (opts.ip !== undefined && !(await rateLimit(`register:${opts.ip ?? "unknown"}`, 5, 60 * 60e3)))
-    throw new OAuthSignInError("signup_rate_limited", "Too many sign-ups from this network. Try again later.");
+  await assertSignupRate(opts.ip);
   const name = displayName(p);
   const { userId, orgId } = await createUserWithOrg({
     name, email: p.email, passwordHash: null, emailVerified: true,
@@ -125,6 +129,40 @@ export async function resolveOAuthSignIn(input: OAuthProfile, opts: { registrati
   await audit(ctx, "auth.oauth_link", { type: "user", id: userId }, { provider: p.provider, via: "signup" });
   await audit(ctx, "auth.oauth_login", { type: "user", id: userId }, { provider: p.provider, created: true });
   return { userId, orgId, created: true, linked: true };
+}
+
+/** Same per-IP sign-up limit as registerAction (only a NEW account counts against it). The HTTP
+ * callback always passes `ip` (null → "unknown"); omitting it is for internal/test callers only. */
+async function assertSignupRate(ip: string | null | undefined) {
+  if (ip !== undefined && !(await rateLimit(`register:${ip ?? "unknown"}`, 5, 60 * 60e3)))
+    throw new OAuthSignInError("signup_rate_limited", "Too many sign-ups from this network. Try again later.");
+}
+
+/**
+ * New Apple/Google user arriving from /invite/<token>: validate the invite first, then create the
+ * user WITHOUT an org, link the identity and consume the invite in ONE transaction (seat limit
+ * respected). Works when REGISTRATION_OPEN=false — the valid invite is the permission, as on the
+ * password invite form. Returns null when the invite can't be used, so normal sign-up rules apply.
+ */
+async function signUpViaInvite(p: OAuthProfile, token: string, ip: string | null | undefined): Promise<OAuthSignInResult | null> {
+  const preview = await previewInvitation(token);
+  if (preview.status !== "valid") return null;
+  await assertSignupRate(ip);
+  try {
+    const r = await createUserFromInvitation(token, { email: p.email!, name: displayName(p), passwordHash: null, emailVerified: true, via: p.provider }, ip ?? null, async (tx, userId) => {
+      await tx.insert(userIdentities).values({ userId, provider: p.provider, subject: p.subject, email: p.email, lastLoginAt: new Date() });
+    });
+    const ctx = { orgId: r.orgId, userId: r.userId, ip };
+    await audit(ctx, "auth.oauth_link", { type: "user", id: r.userId }, { provider: p.provider, via: "invite_signup" });
+    await audit(ctx, "auth.oauth_login", { type: "user", id: r.userId }, { provider: p.provider, created: true, via: "invitation" });
+    return { userId: r.userId, orgId: r.orgId, created: true, linked: true, joinedViaInvite: true };
+  } catch (e) {
+    if (e instanceof AppError) {
+      console.warn(`[oauth] invite sign-up fell back to normal rules: ${e.message}`);
+      return null;
+    }
+    throw e;
+  }
 }
 
 /**

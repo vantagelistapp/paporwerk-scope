@@ -28,6 +28,8 @@ export async function createSession(userId: string, orgId: string) {
     id: sha256(token), userId, orgId, expiresAt,
     userAgent: h.get("user-agent")?.slice(0, 300) ?? null, ip: await clientIp(),
   });
+  // Remember the org for the next sign-in (login, org switch, invite acceptance all come through here).
+  await db.update(users).set({ lastOrgId: orgId }).where(eq(users.id, userId));
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", expires: expiresAt,
   });

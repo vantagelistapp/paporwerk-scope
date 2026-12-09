@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft, KeyRound, LifeBuoy, LogIn } from "lucide-react";
+import { ChevronLeft, KeyRound, LifeBuoy, LogIn, Users } from "lucide-react";
 import { LinkButton } from "@/components/ui";
+import { resetEmailEnabled } from "@/server/services/password-reset";
 import { AuthHero } from "../auth-hero";
+import { ForgotPasswordForm } from "./form";
 export const metadata: Metadata = { title: "Forgot password" };
 
+export const dynamic = "force-dynamic";
+
 export default function ForgotPasswordPage() {
+  const emailOn = resetEmailEnabled();
   return (
     <div className="flex flex-1 flex-col px-5 pb-10">
       <AuthHero />
@@ -14,10 +19,24 @@ export default function ForgotPasswordPage() {
           <ChevronLeft className="size-5" /> Sign in
         </Link>
         <h1 className="text-[32px] font-bold leading-tight tracking-tight">Forgot your password?</h1>
-        <p className="mt-2 text-[16px] leading-relaxed text-muted">
-          Self-service password reset by email isn&apos;t available yet. No reset email will be sent from this page.
-        </p>
+        {emailOn ? (
+          <>
+            <p className="mt-2 text-[16px] leading-relaxed text-muted">Enter your email and we&apos;ll send you a link to choose a new password.</p>
+            <ForgotPasswordForm />
+          </>
+        ) : (
+          <p className="mt-2 text-[16px] leading-relaxed text-muted" data-testid="reset-email-off">
+            Password reset emails aren&apos;t set up yet — ask your company owner or admin. No reset email will be sent from this page.
+          </p>
+        )}
         <ul className="mt-6 space-y-3">
+          <li className="flex gap-3.5 rounded-2xl border border-border bg-surface p-4">
+            <Users className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden />
+            <div>
+              <p className="font-medium">Ask your company owner or admin</p>
+              <p className="mt-0.5 text-sm leading-relaxed text-muted">They can create a one-time reset link for you under More → Team and send it to you. It works once and expires in 1 hour.</p>
+            </div>
+          </li>
           <li className="flex gap-3.5 rounded-2xl border border-border bg-surface p-4">
             <KeyRound className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden />
             <div>

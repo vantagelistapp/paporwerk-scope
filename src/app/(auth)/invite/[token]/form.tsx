@@ -6,14 +6,21 @@ import { Button, FormError } from "@/components/ui";
 import { IconInput, PasswordInput } from "../../fields";
 import { acceptInviteAction, signupWithInviteAction } from "./actions";
 
-export function AcceptInviteButton({ token, orgName }: { token: string; orgName: string }) {
+export function AcceptInviteButton({ token, orgName, mismatch }: { token: string; orgName: string; mismatch?: { invited: string; account: string } | null }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   return (
     <div className="space-y-3">
       <FormError message={error} />
-      <Button size="xl" className="w-full" disabled={pending} onClick={() => start(async () => {
-        const r = await acceptInviteAction(token);
+      {mismatch ? (
+        <label className="flex min-h-11 items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft px-3.5 py-3 text-sm text-text">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-[var(--brand)]" />
+          <span>Yes, add this invitation (sent to <strong className="font-semibold">{mismatch.invited}</strong>) to my account <strong className="font-semibold">{mismatch.account}</strong>.</span>
+        </label>
+      ) : null}
+      <Button size="xl" className="w-full" disabled={pending || (!!mismatch && !confirmed)} onClick={() => start(async () => {
+        const r = await acceptInviteAction(token, !!mismatch && confirmed);
         if (r && !r.ok) setError(r.error);
       })}>
         {pending ? "Joining…" : `Join ${orgName}`}

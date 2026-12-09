@@ -85,6 +85,10 @@ export const organizations = pgTable("organizations", {
   pastDueSince: timestamp("past_due_since", { withTimezone: true }),
   /** Stripe `event.created` of the last applied subscription change (drops out-of-order events). */
   subscriptionSyncedAt: timestamp("subscription_synced_at", { withTimezone: true }),
+  /** When this org first got a Stripe subscription (any status). Set once; free trials are only offered while null. */
+  firstSubscribedAt: timestamp("first_subscribed_at", { withTimezone: true }),
+  /** Last Checkout Session we created; expired before a new one is started so two checkouts can't both complete. */
+  lastCheckoutSessionId: text("last_checkout_session_id"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId)]);
@@ -99,6 +103,8 @@ export const users = pgTable(
     passwordHash: text("password_hash"),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     themePreference: text("theme_preference").default("system"),
+    /** Org the person last signed in to / switched to / joined. Preferred at login while the membership exists. */
+    lastOrgId: uuid("last_org_id").references(() => organizations.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -206,6 +212,10 @@ export const passwordResets = pgTable("password_resets", {
     .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
+  /** Admin/owner who generated a one-time reset link from the Team screen (null = self-service email). */
+  issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+  /** Org the issuing admin acted in (audit context). */
+  issuedOrgId: uuid("issued_org_id").references(() => organizations.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
@@ -371,6 +381,8 @@ export const transcripts = pgTable(
     processingError: text("processing_error"),
     processedAt: timestamp("processed_at", { withTimezone: true }),
     processingMeta: jsonb("processing_meta"), // { engine, clarifications: {scopeItemId|null, question}[] }
+    /** Who captured it (typed note author, or the recording's author). Field techs may only change their own. */
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [

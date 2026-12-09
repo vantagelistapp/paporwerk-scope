@@ -144,7 +144,9 @@ function QueuedCard({ q, onRetry, onDiscard }: { q: QueueItemSummary; onRetry: (
   );
 }
 
-function EntryCard({ projectId, e, canEdit, serverTranscription, speechSupported, focus }: { projectId: string; e: CaptureFeedEntry; canEdit: boolean; serverTranscription: boolean; speechSupported: boolean; focus: boolean }) {
+function EntryCard({ projectId, e, canEdit: canEditProject, serverTranscription, speechSupported, focus }: { projectId: string; e: CaptureFeedEntry; canEdit: boolean; serverTranscription: boolean; speechSupported: boolean; focus: boolean }) {
+  // Field techs may only edit/delete their own captures (the server enforces it too).
+  const canEdit = canEditProject && e.canModify;
   const router = useRouter();
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);

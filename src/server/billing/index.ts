@@ -41,8 +41,14 @@ async function loadOrg(orgId: string, tx: DbOrTx = db): Promise<Org> {
   return o;
 }
 
-const hasLiveSubscription = (o: Pick<Org, "stripeSubscriptionId" | "subscriptionStatus">) =>
-  !!o.stripeSubscriptionId && (LIVE_SUBSCRIPTION_STATUSES as readonly string[]).includes(o.subscriptionStatus ?? "");
+const isLiveStatus = (status: string | null | undefined) => (LIVE_SUBSCRIPTION_STATUSES as readonly string[]).includes(status ?? "");
+const hasLiveSubscription = (o: Pick<Org, "stripeSubscriptionId" | "subscriptionStatus">) => !!o.stripeSubscriptionId && isLiveStatus(o.subscriptionStatus);
+
+/** Comped by the operator (scripts/set-plan.ts): checkout is blocked until the operator clears it. */
+export const isComplimentary = (o: Pick<Org, "planSource" | "plan">) => o.planSource === "operator" && o.plan !== "free";
+
+/** Free trials are offered once per org: only while it has never had a subscription. */
+export const trialEligible = (o: Pick<Org, "firstSubscribedAt" | "stripeSubscriptionId">) => !o.firstSubscribedAt && !o.stripeSubscriptionId;
 
 /* ─────────────────────────── Read model for the Plan page ─────────────────────────── */
 
@@ -62,7 +68,8 @@ export async function billingOverview(ctx: OrgContext) {
     mode: cfg.mode,
     /** Operator detail, shown to owners/admins only when BILLING_ENABLED=true but config is incomplete. */
     setupIssue: canManage && cfg.requested && !cfg.enabled ? cfg.disabledReason : null,
-    trialDays: cfg.trialDays,
+    trialDays: trialEligible(o) ? cfg.trialDays : 0,
+    complimentary: isComplimentary(o),
     canManage,
     plan: ctx.plan,
     planSource: o.planSource,
@@ -131,8 +138,18 @@ export async function createCheckoutSession(ctx: OrgContext, input: z.input<type
   const price = cfg.prices[d.plan]?.[d.interval];
   if (!price) throw invalid(`${PLANS[d.plan].name} isn't available${d.interval === "year" ? " with annual billing" : ""} yet.`);
   const o = await loadOrg(ctx.orgId);
+  if (isComplimentary(o)) throw new AppError("conflict", "Your plan is complimentary, so there's nothing to buy. Contact support if you'd like to switch to a paid plan.");
   if (hasLiveSubscription(o)) throw new AppError("conflict", "You already have a subscription. Use “Manage billing” to change or cancel it.");
+  const hadCustomer = !!o.stripeCustomerId;
   const customer = await ensureCustomer(ctx, cfg, o);
+  // Stripe is the source of truth: a subscription may exist that our webhooks haven't recorded yet.
+  if (hadCustomer) {
+    const existing = await stripeRequest<{ data?: { id: string; status: string }[] }>(cfg, "GET", "/subscriptions", { customer, status: "all", limit: 20 }).catch(stripeFailure);
+    if ((existing.data ?? []).some((x) => isLiveStatus(x.status)))
+      throw new AppError("conflict", "You already have a subscription (it may still be syncing). Use “Manage billing” to change or cancel it.");
+  }
+  // Only one open checkout per org: expire the previous session so it can't also complete.
+  if (o.lastCheckoutSessionId) await expireCheckoutSession(cfg, o.lastCheckoutSessionId);
   const back = `${cfg.appUrl}/app/more/plan`;
   const session = await stripeRequest<{ id: string; url: string }>(cfg, "POST", "/checkout/sessions", {
     mode: "subscription",
@@ -144,11 +161,23 @@ export async function createCheckoutSession(ctx: OrgContext, input: z.input<type
     allow_promotion_codes: true,
     automatic_tax: { enabled: false },
     metadata: { org_id: o.id, plan: d.plan },
-    subscription_data: { metadata: { org_id: o.id, plan: d.plan }, trial_period_days: cfg.trialDays > 0 ? cfg.trialDays : null },
+    subscription_data: { metadata: { org_id: o.id, plan: d.plan }, trial_period_days: cfg.trialDays > 0 && trialEligible(o) ? cfg.trialDays : null },
   }).catch(stripeFailure);
   if (!session?.url) throw new AppError("invalid", "Stripe didn't return a checkout link. Nothing was charged — please try again.");
+  await db.update(organizations).set({ lastCheckoutSessionId: session.id }).where(eq(organizations.id, o.id));
   await audit(ctx, "billing.checkout_start", { type: "organization", id: o.id }, { plan: d.plan, interval: d.interval, sessionId: session.id, mode: cfg.mode });
   return { url: session.url, id: session.id };
+}
+
+/** Expires a still-open Checkout Session (already completed/expired ones are left alone). */
+async function expireCheckoutSession(cfg: BillingConfig, sessionId: string) {
+  const prev = await stripeRequest<{ id: string; status?: string | null }>(cfg, "GET", `/checkout/sessions/${encodeURIComponent(sessionId)}`).catch((e) => {
+    if (e instanceof StripeError && e.status === 404) return null;
+    return stripeFailure(e);
+  });
+  if (prev?.status === "complete")
+    throw new AppError("conflict", "Your previous checkout just completed. Give it a minute to sync, then refresh this page.");
+  if (prev?.status === "open") await stripeRequest(cfg, "POST", `/checkout/sessions/${encodeURIComponent(sessionId)}/expire`).catch(stripeFailure);
 }
 
 /** Owner/admin: Stripe Customer Portal (change plan, cancel, card, invoices). */
@@ -228,6 +257,7 @@ async function applySubscription(tx: DbOrTx, cfg: BillingConfig, o: Org, sub: St
     cancelAtPeriodEnd: !deleted && !!sub.cancel_at_period_end,
     pastDueSince: delinquent ? (o.pastDueSince ?? eventAt) : null,
     subscriptionSyncedAt: eventAt,
+    firstSubscribedAt: o.firstSubscribedAt ?? eventAt,
   };
   if (!mapped && !o.subscriptionPlan && (status === "active" || status === "trialing")) {
     // Unknown price and nothing to fall back on: record status but don't grant anything.
@@ -251,16 +281,31 @@ export async function processStripeEvent(event: StripeEvent, opts: { cfg?: Billi
   const obj = event.data.object;
 
   let prefetched: StripeSubscription | null = null;
-  if (event.type === "checkout.session.completed" && obj.mode === "subscription" && idOf(obj.subscription)) {
+  const isCheckout = event.type === "checkout.session.completed" && obj.mode === "subscription" && !!idOf(obj.subscription);
+  const isSubEvent = event.type.startsWith("customer.subscription.") && typeof obj.id === "string";
+  if (isCheckout || isSubEvent) {
     const [seen] = await db.select({ id: billingEvents.id }).from(billingEvents).where(eq(billingEvents.id, event.id)).limit(1);
     if (seen) return { duplicate: true };
+  }
+  if (isCheckout) {
     prefetched = await stripeRequest<StripeSubscription>(cfg, "GET", `/subscriptions/${encodeURIComponent(idOf(obj.subscription)!)}`).catch((e) => {
       console.error(`[billing] could not fetch subscription after checkout (will sync from subscription events): ${(e as Error).message}`);
       return null;
     });
+  } else if (isSubEvent) {
+    // Events can arrive out of order or late: apply the subscription's CURRENT state from Stripe, not
+    // the event's snapshot. A transient fetch failure throws (→ 500) so Stripe retries the event.
+    prefetched = await stripeRequest<StripeSubscription>(cfg, "GET", `/subscriptions/${encodeURIComponent(String(obj.id))}`).catch((e) => {
+      if (e instanceof StripeError && e.status === 404) {
+        console.warn(`[billing] subscription ${String(obj.id)} not found in Stripe; using the ${event.type} payload`);
+        return null;
+      }
+      throw e;
+    });
   }
 
-  return db.transaction(async (tx) => {
+  let duplicateToCancel: { orgId: string; subscriptionId: string; keptSubscriptionId: string | null } | null = null;
+  const result = await db.transaction(async (tx) => {
     const ins = await tx
       .insert(billingEvents)
       .values({ id: event.id, type: event.type, stripeCreatedAt: eventAt, outcome: "applied" })
@@ -281,6 +326,16 @@ export async function processStripeEvent(event: StripeEvent, opts: { cfg?: Billi
         // Lock the row so concurrent subscription events serialize behind us.
         await tx.execute(sql`select id from organizations where id = ${org.id} for update`);
         org = await loadOrg(org.id, tx);
+        const newSubId = idOf(obj.subscription);
+        if (newSubId && org.stripeSubscriptionId && org.stripeSubscriptionId !== newSubId && hasLiveSubscription(org)) {
+          // A second checkout completed while the org already pays for a subscription: never re-point.
+          // Cancel the newer one (after commit) or flag it for manual review.
+          console.error(`[billing] org ${org.id} completed a second checkout (${newSubId}) while ${org.stripeSubscriptionId} is ${org.subscriptionStatus}; cancelling the newer subscription`);
+          await audit(sysCtx(org.id), "billing.duplicate_subscription", { type: "organization", id: org.id }, { keptSubscriptionId: org.stripeSubscriptionId, duplicateSubscriptionId: newSubId, sessionId: obj.id, eventId: event.id }, tx);
+          if (!prefetched || isLiveStatus(prefetched.status)) duplicateToCancel = { orgId: org.id, subscriptionId: newSubId, keptSubscriptionId: org.stripeSubscriptionId };
+          outcome = "ignored";
+          break;
+        }
         const customerId = idOf(obj.customer);
         await tx
           .update(organizations)
@@ -295,7 +350,7 @@ export async function processStripeEvent(event: StripeEvent, opts: { cfg?: Billi
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        const sub = obj as unknown as StripeSubscription;
+        const sub = prefetched ?? (obj as unknown as StripeSubscription);
         org = await resolveOrg(tx, idOf(sub.customer), sub.metadata?.org_id ?? null);
         if (!org) break;
         await tx.execute(sql`select id from organizations where id = ${org.id} for update`);
@@ -329,6 +384,22 @@ export async function processStripeEvent(event: StripeEvent, opts: { cfg?: Billi
     await tx.update(billingEvents).set({ orgId: org?.id ?? null, outcome }).where(eq(billingEvents.id, event.id));
     return { duplicate: false, outcome, orgId: org?.id ?? null } as const;
   });
+  if (duplicateToCancel) await cancelDuplicateSubscription(cfg, duplicateToCancel, event.id);
+  return result;
+}
+
+/**
+ * Cancels a duplicate subscription immediately (network, outside any transaction). If Stripe refuses,
+ * the org is flagged for manual review in the audit log — the event itself is already recorded.
+ */
+async function cancelDuplicateSubscription(cfg: BillingConfig, d: { orgId: string; subscriptionId: string; keptSubscriptionId: string | null }, eventId: string) {
+  try {
+    await stripeRequest(cfg, "DELETE", `/subscriptions/${encodeURIComponent(d.subscriptionId)}`, {}, { idempotencyKey: `cancel-duplicate-${d.subscriptionId}` });
+    await audit(sysCtx(d.orgId), "billing.duplicate_subscription_canceled", { type: "organization", id: d.orgId }, { ...d, eventId, note: "Any first invoice on the duplicate may need a refund in Stripe." });
+  } catch (e) {
+    console.error(`[billing] MANUAL REVIEW NEEDED: could not cancel duplicate subscription ${d.subscriptionId} for org ${d.orgId}: ${(e as Error).message}`);
+    await audit(sysCtx(d.orgId), "billing.duplicate_subscription_review", { type: "organization", id: d.orgId }, { ...d, eventId, needsManualReview: true, error: (e as Error).message.slice(0, 300) });
+  }
 }
 
 /* ─────────────────────────── Grace-period enforcement ─────────────────────────── */

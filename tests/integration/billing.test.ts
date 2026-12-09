@@ -40,10 +40,16 @@ type Call = { url: string; method: string; headers: Record<string, string>; body
 let calls: Call[] = [];
 let subscriptions: Record<string, unknown> = {};
 let failNext = false;
+let checkoutSessions: Record<string, string> = {};
+let csSeq = 0;
+let cancelFails = false;
 beforeEach(() => {
   calls = [];
   subscriptions = {};
   failNext = false;
+  checkoutSessions = {};
+  csSeq = 0;
+  cancelFails = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const call = { url, method: init.method ?? "GET", headers: init.headers as Record<string, string>, body: new URLSearchParams(String(init.body ?? "")) };
     calls.push(call);
@@ -52,10 +58,29 @@ beforeEach(() => {
       return new Response(JSON.stringify({ error: { message: "boom", code: "api_error" } }), { status: 500 });
     }
     const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
-    if (url.endsWith("/v1/customers")) return json({ id: `cus_${randomUUID().slice(0, 8)}` });
-    if (url.endsWith("/v1/checkout/sessions")) return json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
-    if (url.endsWith("/v1/billing_portal/sessions")) return json({ url: "https://billing.stripe.com/p/session/test_1" });
-    const m = /\/v1\/subscriptions\/([^?]+)/.exec(url);
+    const path = url.replace(/\?.*$/, "");
+    if (path.endsWith("/v1/customers")) return json({ id: `cus_${randomUUID().slice(0, 8)}` });
+    if (path.endsWith("/v1/checkout/sessions")) {
+      const id = `cs_test_${++csSeq}`;
+      checkoutSessions[id] = "open";
+      return json({ id, url: `https://checkout.stripe.com/c/pay/${id}` });
+    }
+    const cs = /\/v1\/checkout\/sessions\/([^/]+)(\/expire)?$/.exec(path);
+    if (cs && checkoutSessions[cs[1]]) {
+      if (cs[2]) checkoutSessions[cs[1]] = "expired";
+      return json({ id: cs[1], status: checkoutSessions[cs[1]] });
+    }
+    if (path.endsWith("/v1/billing_portal/sessions")) return json({ url: "https://billing.stripe.com/p/session/test_1" });
+    if (path.endsWith("/v1/subscriptions") && call.method === "GET") {
+      const customer = new URL(url).searchParams.get("customer");
+      return json({ data: Object.values(subscriptions).filter((x) => (x as { customer: string }).customer === customer) });
+    }
+    const m = /\/v1\/subscriptions\/([^?]+)/.exec(path);
+    if (m && call.method === "DELETE") {
+      if (cancelFails || !subscriptions[m[1]]) return new Response(JSON.stringify({ error: { message: "cannot cancel" } }), { status: cancelFails ? 500 : 404 });
+      subscriptions[m[1]] = { ...(subscriptions[m[1]] as object), status: "canceled" };
+      return json(subscriptions[m[1]]);
+    }
     if (m && subscriptions[m[1]]) return json(subscriptions[m[1]]);
     return new Response(JSON.stringify({ error: { message: "No such resource" } }), { status: 404 });
   }));
@@ -111,11 +136,15 @@ describe("checkout session creation", () => {
     expect(b.get("customer")).toBe(o.stripeCustomerId);
     expect(o.plan).toBe("free"); // nothing granted until Stripe confirms
 
-    // Second checkout reuses the customer
+    // Second checkout reuses the customer, checks Stripe for live subscriptions and expires the first session
     calls = [];
     await createCheckoutSession(ctx, { plan: "solo" });
-    expect(calls.map((c) => c.url.split("/v1")[1])).toEqual(["/checkout/sessions"]);
-    expect(calls[0].body.get("customer")).toBe(o.stripeCustomerId);
+    expect(calls.map((c) => `${c.method} ${c.url.split("/v1")[1].replace(/\?.*$/, "")}`)).toEqual([
+      "GET /subscriptions", "GET /checkout/sessions/cs_test_1", "POST /checkout/sessions/cs_test_1/expire", "POST /checkout/sessions",
+    ]);
+    expect(calls.at(-1)!.body.get("customer")).toBe(o.stripeCustomerId);
+    expect(checkoutSessions.cs_test_1).toBe("expired");
+    expect((await org(ctx.orgId)).lastCheckoutSessionId).toBe("cs_test_2");
   });
 
   it("annual interval uses the annual price; unconfigured interval is refused; trial days pass through", async () => {
@@ -374,5 +403,104 @@ describe("payment failure grace → downgrade", () => {
     await db.update(organizations).set({ planSource: "operator" }).where(eq(organizations.id, ctx.orgId));
     await enforceBillingGrace(undefined, new Date(Date.now() + 365 * 864e5));
     expect((await org(ctx.orgId)).plan).toBe("business");
+  });
+});
+
+describe("review fixes: duplicate checkouts, re-fetch, trials, comps", () => {
+  const auditsOf = async (orgId: string, action: string) => db.select().from(auditEvents).where(and(eq(auditEvents.orgId, orgId), eq(auditEvents.action, action)));
+
+  it("a second completed checkout never re-points the org; the newer subscription is cancelled via the API", async () => {
+    const { ctx, customer, subId } = await subscribedTenant();
+    subscriptions.sub_dup = sub({ id: "sub_dup", customer, price: "price_biz_m", orgId: ctx.orgId });
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const r = await processStripeEvent(evt("checkout.session.completed", { id: "cs_dup", mode: "subscription", customer, subscription: "sub_dup", client_reference_id: ctx.orgId }));
+    err.mockRestore();
+    expect(r).toMatchObject({ duplicate: false, orgId: ctx.orgId });
+    expect(await org(ctx.orgId)).toMatchObject({ stripeSubscriptionId: subId, plan: "pro" });
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/v1/subscriptions/sub_dup"))).toBe(true);
+    expect((subscriptions.sub_dup as { status: string }).status).toBe("canceled");
+    expect(await auditsOf(ctx.orgId, "billing.duplicate_subscription")).toHaveLength(1);
+    expect(await auditsOf(ctx.orgId, "billing.duplicate_subscription_canceled")).toHaveLength(1);
+    // The duplicate's own subscription events can't take over either
+    await processStripeEvent(evt("customer.subscription.created", subscriptions.sub_dup as Record<string, unknown>));
+    expect((await org(ctx.orgId)).stripeSubscriptionId).toBe(subId);
+  });
+
+  it("flags the duplicate for manual review when the cancel fails", async () => {
+    const { ctx, customer, subId } = await subscribedTenant();
+    subscriptions.sub_dup2 = sub({ id: "sub_dup2", customer, orgId: ctx.orgId });
+    cancelFails = true;
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await processStripeEvent(evt("checkout.session.completed", { id: "cs_dup2", mode: "subscription", customer, subscription: "sub_dup2", client_reference_id: ctx.orgId }));
+    err.mockRestore();
+    expect((await org(ctx.orgId)).stripeSubscriptionId).toBe(subId);
+    const review = await auditsOf(ctx.orgId, "billing.duplicate_subscription_review");
+    expect(review).toHaveLength(1);
+    expect(review[0].metadata).toMatchObject({ needsManualReview: true, subscriptionId: "sub_dup2" });
+  });
+
+  it("checkout is refused when Stripe already has a live subscription we haven't synced, or the last session just completed", async () => {
+    const ctx = await makeTenant({ plan: "free" });
+    await createCheckoutSession(ctx, { plan: "pro" });
+    const customer = (await org(ctx.orgId)).stripeCustomerId!;
+    checkoutSessions.cs_test_1 = "complete";
+    await expect(createCheckoutSession(ctx, { plan: "pro" })).rejects.toThrow(/previous checkout just completed/);
+    subscriptions.sub_unsynced = sub({ id: "sub_unsynced", customer, status: "trialing" });
+    calls = [];
+    await expect(createCheckoutSession(ctx, { plan: "pro" })).rejects.toThrow(/already have a subscription/);
+    expect(calls.some((c) => c.url.endsWith("/v1/checkout/sessions"))).toBe(false);
+  });
+
+  it("subscription events apply Stripe's current state, not the (possibly stale) payload", async () => {
+    const { ctx, customer, subId } = await subscribedTenant();
+    // Stripe says canceled now; a late "updated: active on Business" event arrives
+    subscriptions[subId] = sub({ id: subId, customer, status: "canceled", price: "price_pro_m" });
+    await processStripeEvent(evt("customer.subscription.updated", sub({ id: subId, customer, price: "price_biz_m" })));
+    expect(await org(ctx.orgId)).toMatchObject({ plan: "free", subscriptionStatus: "canceled", subscriptionPlan: "pro" });
+    expect(calls.some((c) => c.method === "GET" && c.url.endsWith(`/v1/subscriptions/${subId}`))).toBe(true);
+  });
+
+  it("a transient Stripe failure while re-fetching makes the event retryable (not recorded)", async () => {
+    const { ctx, customer, subId } = await subscribedTenant();
+    subscriptions[subId] = sub({ id: subId, customer, price: "price_biz_m" });
+    const e = evt("customer.subscription.updated", sub({ id: subId, customer, price: "price_biz_m" }));
+    failNext = true;
+    await expect(processStripeEvent(e)).rejects.toThrow();
+    expect(await db.select().from(billingEvents).where(eq(billingEvents.id, e.id))).toHaveLength(0);
+    await processStripeEvent(e);
+    expect((await org(ctx.orgId)).plan).toBe("business");
+  });
+
+  it("free trial only on the org's first subscription", async () => {
+    process.env.STRIPE_TRIAL_DAYS = "14";
+    try {
+      const fresh = await makeTenant({ plan: "free" });
+      expect((await billingOverview(fresh)).trialDays).toBe(14);
+      await createCheckoutSession(fresh, { plan: "pro" });
+      expect(calls.at(-1)!.body.get("subscription_data[trial_period_days]")).toBe("14");
+
+      const { ctx, customer, subId } = await subscribedTenant();
+      expect((await org(ctx.orgId)).firstSubscribedAt).not.toBeNull();
+      await processStripeEvent(evt("customer.subscription.deleted", sub({ id: subId, customer, status: "canceled" })));
+      subscriptions = {};
+      const free = { ...ctx, plan: "free" as const };
+      expect((await billingOverview(free)).trialDays).toBe(0);
+      await createCheckoutSession(free, { plan: "pro" });
+      expect(calls.at(-1)!.body.has("subscription_data[trial_period_days]")).toBe(false);
+    } finally {
+      delete process.env.STRIPE_TRIAL_DAYS;
+    }
+  });
+
+  it("comped (operator) orgs can't start checkout until the operator sets them back to Free", async () => {
+    const ctx = await makeTenant({ plan: "business" });
+    await db.update(organizations).set({ planSource: "operator" }).where(eq(organizations.id, ctx.orgId));
+    await expect(createCheckoutSession(ctx, { plan: "pro" })).rejects.toThrow(/complimentary/);
+    expect(calls).toHaveLength(0);
+    expect((await billingOverview(ctx)).complimentary).toBe(true);
+    await db.update(organizations).set({ plan: "free" }).where(eq(organizations.id, ctx.orgId));
+    const free = { ...ctx, plan: "free" as const };
+    expect((await billingOverview(free)).complimentary).toBe(false);
+    await createCheckoutSession(free, { plan: "pro" });
   });
 });

@@ -10,6 +10,7 @@ import { AppError } from "@/server/errors";
 import { audit } from "@/server/audit";
 import { safeNext } from "@/server/auth/redirect";
 import { clearFlowCookieOptions, FLOW_COOKIE } from "@/server/auth/oauth/flow-state";
+import { requestPasswordReset, resetPassword } from "@/server/services/password-reset";
 
 export async function loginAction(_: unknown, fd: FormData): Promise<ActionResult> {
   const ip = (await clientIp()) ?? "unknown";
@@ -51,4 +52,27 @@ export async function logoutAction() {
   // Drop any pending Sign in with Apple/Google transaction (e.g. a half-finished "Connect").
   (await cookies()).set(FLOW_COOKIE, "", clearFlowCookieOptions());
   redirect("/login");
+}
+
+/** Self-service reset request. Same answer whether or not the address has an account. */
+export async function requestResetAction(_: unknown, fd: FormData): Promise<ActionResult<{ enabled: boolean }>> {
+  const ip = (await clientIp()) ?? "unknown";
+  const email = String(fd.get("email") ?? "");
+  return toResult(async () => {
+    if (!(await rateLimit(`reset-req:${ip}`, 10, 60 * 60e3)) || !(await rateLimit(`reset-req:${email.trim().toLowerCase()}`, 3, 60 * 60e3)))
+      throw new AppError("limit", "Too many requests. Please wait a while and try again.");
+    return requestPasswordReset(email, ip);
+  });
+}
+
+/** Sets a new password from a one-time reset link, then sends the person to sign in. */
+export async function resetPasswordAction(token: string, _: unknown, fd: FormData): Promise<ActionResult> {
+  const ip = (await clientIp()) ?? "unknown";
+  const r = await toResult(async () => {
+    if (!(await rateLimit(`reset:${ip}`, 20, 15 * 60e3))) throw new AppError("limit", "Too many attempts. Please wait a few minutes.");
+    await resetPassword(token, { password: String(fd.get("password") ?? ""), confirm: String(fd.get("confirm") ?? "") }, ip);
+    await destroySession();
+  });
+  if (!r.ok) return r;
+  redirect("/login?reset=1");
 }

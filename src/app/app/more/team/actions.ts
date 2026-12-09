@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import { addMember, changeMemberRole, createInvitation, removeMember, resendInvitation, revokeInvitation } from "@/server/services/team";
+import { createMemberResetLink } from "@/server/services/password-reset";
 
 export async function addMemberAction(_prev: unknown, fd: FormData): Promise<ActionResult<void>> {
   const ctx = await requireCtx();
@@ -52,4 +53,15 @@ export async function revokeInviteAction(invitationId: string): Promise<ActionRe
   const r = await toResult(() => revokeInvitation(ctx, invitationId));
   if (r.ok) revalidatePath("/app/more/team");
   return r;
+}
+
+export interface ResetLink { email: string; url: string; expiresAt: string }
+
+/** Owner/admin: one-time password reset link for a member, to share with them directly. */
+export async function createResetLinkAction(membershipId: string): Promise<ActionResult<ResetLink>> {
+  const ctx = await requireCtx();
+  return toResult(async () => {
+    const r = await createMemberResetLink(ctx, membershipId);
+    return { email: r.email, url: r.url, expiresAt: r.expiresAt.toISOString() };
+  });
 }
