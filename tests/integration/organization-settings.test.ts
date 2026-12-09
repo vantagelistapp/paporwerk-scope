@@ -46,6 +46,6 @@ describe("organization settings", () => {
     await expect(changeMyPassword(a, { current: "old-password-123", next: "new-password-456", confirm: "mismatch-000" })).rejects.toThrow(/match/i);
     await changeMyPassword(a, { current: "old-password-123", next: "new-password-456", confirm: "new-password-456" });
     const [u] = await db.select().from(users).where(eq(users.id, a.userId));
-    expect(await verifyPassword("new-password-456", u.passwordHash)).toBe(true);
+    expect(await verifyPassword("new-password-456", u.passwordHash!)).toBe(true);
   });
 });

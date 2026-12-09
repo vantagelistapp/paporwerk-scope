@@ -15,6 +15,13 @@
       "when": 1796546417637,
       "tag": "0001_ui_redesign",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796834669254,
+      "tag": "0002_oauth_identities",
+      "breakpoints": true
     }
   ]
 }

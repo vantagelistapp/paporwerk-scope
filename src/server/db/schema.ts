@@ -74,7 +74,8 @@ export const users = pgTable(
     id: id(),
     email: text("email").notNull(),
     name: text("name").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** Null for accounts that only sign in with Apple/Google (see userIdentities). */
+    passwordHash: text("password_hash"),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     themePreference: text("theme_preference").default("system"),
     createdAt: createdAt(),
@@ -114,6 +115,23 @@ export const sessions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/** External sign-in identities (Sign in with Apple / Google) linked to a user. Not tenant-scoped: belongs to the user. */
+export const userIdentities = pgTable(
+  "user_identities",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(), // google | apple
+    subject: text("subject").notNull(), // provider's stable `sub`
+    email: text("email"), // email the provider reported at link time (may be an Apple private-relay address)
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("user_identities_provider_subject_uq").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
 );
 
 export const passwordResets = pgTable("password_resets", {

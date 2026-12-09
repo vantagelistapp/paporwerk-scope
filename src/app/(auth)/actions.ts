@@ -7,11 +7,7 @@ import { toResult, type ActionResult } from "@/server/action";
 import { env } from "@/server/env";
 import { AppError } from "@/server/errors";
 import { audit } from "@/server/audit";
-
-function safeNext(n: FormDataEntryValue | null) {
-  const s = typeof n === "string" ? n : "";
-  return s.startsWith("/app") && !s.startsWith("//") ? s : "/app";
-}
+import { safeNext } from "@/server/auth/redirect";
 
 export async function loginAction(_: unknown, fd: FormData): Promise<ActionResult> {
   const ip = (await clientIp()) ?? "unknown";

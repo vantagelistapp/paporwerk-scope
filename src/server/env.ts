@@ -4,6 +4,12 @@ import { z } from "zod";
  * Centralised, validated configuration. Anything that can incur cost
  * (AI providers, billing) is OFF unless explicitly configured.
  */
+/** Optional credential: blank/whitespace (e.g. an empty Railway variable) counts as unset. */
+const optionalSecret = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined));
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().default("postgres://scope:scope@localhost:5432/scope_dev"),
@@ -36,6 +42,17 @@ const schema = z.object({
     .optional()
     .transform((v) => v === "true"),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
+  /** Sign in with Google (OAuth client "Web application"). Feature is off unless both are set. */
+  GOOGLE_CLIENT_ID: optionalSecret,
+  GOOGLE_CLIENT_SECRET: optionalSecret,
+  /** Sign in with Apple. Feature is off unless all four are set. APPLE_CLIENT_ID = the Services ID. */
+  APPLE_CLIENT_ID: optionalSecret,
+  APPLE_TEAM_ID: optionalSecret,
+  APPLE_KEY_ID: optionalSecret,
+  /** Contents of the AuthKey_XXXX.p8 file; literal "\n" sequences are accepted for single-line env values. */
+  APPLE_PRIVATE_KEY: optionalSecret,
+  /** Only if Apple's portal asks to verify the domain: contents of apple-developer-domain-association.txt. */
+  APPLE_DOMAIN_ASSOCIATION: optionalSecret,
   REGISTRATION_OPEN: z
     .string()
     .optional()

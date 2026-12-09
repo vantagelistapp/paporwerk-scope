@@ -22,6 +22,9 @@ const csp = [
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
+  // Sign in with Apple/Google: the start route is a plain <a href> navigation (not a form), and
+  // Apple's form_post back to /api/auth/oauth/apple/callback is governed by Apple's page, not ours,
+  // so 'self' is sufficient. The callback's relay fallback posts to 'self' too.
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join("; ");

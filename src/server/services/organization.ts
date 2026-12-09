@@ -124,6 +124,7 @@ export async function changeMyPassword(ctx: OrgContext, input: z.input<typeof Pa
   const d = PasswordChangeInput.parse(input);
   const [u] = await db.select().from(users).where(eq(users.id, ctx.userId)).limit(1);
   if (!u) throw notFound("User");
+  if (!u.passwordHash) throw invalid("Your account has no password yet — use “Set a password” instead.");
   if (!(await verifyPassword(d.current, u.passwordHash))) throw invalid("Current password is incorrect");
   if (d.current === d.next) throw invalid("Choose a password different from your current one");
   await db.update(users).set({ passwordHash: await hashPassword(d.next), updatedAt: new Date() }).where(eq(users.id, ctx.userId));
