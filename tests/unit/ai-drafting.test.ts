@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { anthropicPrices, anthropicRequestBody, imageTokens, toStrictJsonSchema, tokenCostMicros, ANTHROPIC_VERSION } from "@/server/ai/providers/anthropic-common";
 import { DraftModelOutputSchema, draftSystemPrompt, draftUserPrompt, parseDraftOutput, safeJson, type DraftModelOutput } from "@/server/ai/drafting/prompt";
-import { chunkSources, makeSource, redactPii, type DraftSource } from "@/server/ai/drafting/sources";
-import { isHighConfidence, modelOutputToCandidates, rulesCandidates } from "@/server/ai/drafting/assemble";
-import { anthropicDraftingProvider, draftJsonSchema, estimateDraftOutputTokens } from "@/server/ai/drafting/providers";
+import { chunkSources, DRAFT_CHUNK_CHARS, makeSource, redactPii, type DraftSource } from "@/server/ai/drafting/sources";
+import { actionOverlapsQuote, corroborate, isHighConfidence, modelOutputToCandidates, quoteLongEnough, rulesCandidates, UNCORROBORATED_MAX_CONFIDENCE } from "@/server/ai/drafting/assemble";
+import { anthropicDraftingProvider, DRAFT_MAX_TOKENS, draftJsonSchema, estimateDraftOutputTokens } from "@/server/ai/drafting/providers";
+import { PaidCallError, rootCause } from "@/server/ai/paid-error";
 import { AnthropicVisionProvider } from "@/server/ai/providers/anthropic-vision";
 import { ExtractionResultSchema } from "@/lib/contracts/extraction";
 
@@ -148,7 +149,35 @@ describe("Anthropic drafting provider (mocked fetch)", () => {
     await expect(run(reply({ stop_reason: "refusal", content: [] }))).rejects.toThrow(/declined/);
     await expect(run(reply({ stop_reason: "max_tokens", content: [{ type: "text", text: "{" }] }))).rejects.toThrow(/truncated/);
     await expect(run(reply({ error: { type: "rate_limit_error" } }, 429))).rejects.toThrow(/429/);
-    await expect(run(reply({ stop_reason: "end_turn", content: [{ type: "text", text: '{"items":[{"sourceId":"S1"}],"clarifications":[]}' }] }))).rejects.toThrow(ZodError);
+    const bad = await run(reply({ stop_reason: "end_turn", content: [{ type: "text", text: '{"items":[{"sourceId":"S1"}],"clarifications":[]}' }] })).catch((e) => e);
+    expect(bad).toBeInstanceOf(PaidCallError);
+    expect(rootCause(bad)).toBeInstanceOf(ZodError);
+  });
+
+  it("billed failures carry their real cost (truncated, refused, unparseable)", async () => {
+    const run = (res: Response) => anthropicDraftingProvider({ apiKey: "k", model: "claude-opus-5-5", fetchImpl: (async () => res) as unknown as typeof fetch }).draft({ sources: [src(1, "x")], knownLocations: [], nonce: "n" });
+    const usage = { input_tokens: 1000, output_tokens: 2000 };
+    const billed = 1000 * 4 + 2000 * 20;
+    for (const body of [
+      { stop_reason: "max_tokens", content: [{ type: "text", text: "{" }], usage },
+      { stop_reason: "refusal", content: [], usage },
+      { stop_reason: "end_turn", content: [{ type: "text", text: "not json" }], usage },
+    ]) {
+      const e = await run(reply(body)).catch((x) => x);
+      expect(e).toBeInstanceOf(PaidCallError);
+      expect((e as PaidCallError).costMicros).toBe(billed);
+    }
+    // an HTTP error is not billed
+    const http = await run(reply({ error: { type: "overloaded_error" } }, 529)).catch((x) => x);
+    expect(http).not.toBeInstanceOf(PaidCallError);
+  });
+
+  it("vision parse failures are billed too", async () => {
+    const res = reply({ stop_reason: "end_turn", content: [{ type: "text", text: "no json here" }], usage: { input_tokens: 2000, output_tokens: 100 } });
+    const v = new AnthropicVisionProvider("k", "claude-opus-5-5", (async () => res) as unknown as typeof fetch);
+    const e = await v.describe(Buffer.from("x"), "image/jpeg").catch((x) => x);
+    expect(e).toBeInstanceOf(PaidCallError);
+    expect((e as PaidCallError).costMicros).toBe(2000 * 4 + 100 * 20);
   });
 
   it("never sends a request without a key", async () => {
@@ -176,7 +205,13 @@ describe("cost estimates", () => {
     const est = p.estimateCostMicros({ sources, knownLocations: [], nonce: "n" });
     expect(est).toBeGreaterThan(50_000); // > $0.05 for ~4k chars of notes
     expect(est).toBeLessThan(400_000); // < $0.40
-    expect(estimateDraftOutputTokens(10_000_000)).toBe(16_000);
+    // a full batch's estimated output (incl. thinking) stays well under max_tokens
+    expect(estimateDraftOutputTokens(DRAFT_CHUNK_CHARS)).toBeLessThan(DRAFT_MAX_TOKENS / 2);
+    // a big walkthrough is split into batches of at most DRAFT_CHUNK_CHARS
+    const big = Array.from({ length: 30 }, (_, i) => src(i + 1, "Bedroom: patch nail holes and repaint the closet door. ".repeat(40)));
+    const chunks = chunkSources(big);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(estimateDraftOutputTokens(c.reduce((n, s) => n + s.safeText.length, 0))).toBeLessThan(DRAFT_MAX_TOKENS);
     const vision = new AnthropicVisionProvider("k", "claude-opus-5-5");
     expect(imageTokens()).toBe(56 * 42); // ceil(1568/28) * ceil(1176/28)
     expect(vision.estimateCostMicros()).toBeGreaterThan(40_000);
@@ -186,5 +221,42 @@ describe("cost estimates", () => {
   it("request body never carries sampling params", () => {
     const b = anthropicRequestBody({ apiKey: "k", model: "m", system: "s", content: "c", maxTokens: 10 });
     expect(Object.keys(b).sort()).toEqual(["max_tokens", "messages", "model", "output_config", "system"]);
+  });
+});
+
+describe("grounding for model items (review fixes)", () => {
+  it("drops items whose quote is too short to ground them", () => {
+    expect(quoteLongEnough("sink")).toBe(false);
+    expect(quoteLongEnough("the sink")).toBe(false);
+    expect(quoteLongEnough("fix the sink")).toBe(true);
+    expect(quoteLongEnough("drywall patch")).toBe(true);
+    const s1 = src(1, "Kitchen: replace the faucet. Sink.");
+    const out = modelOutputToCandidates([s1], { items: [item({ quote: "Sink", proposedAction: "Replace sink" })], clarifications: [] }, "anthropic:m");
+    expect(out.candidates).toHaveLength(0);
+    expect(out.report.droppedItems[0].reason).toMatch(/too short/);
+  });
+
+  it("drops items whose proposed work is not about the quoted words", () => {
+    expect(actionOverlapsQuote("Replace kitchen faucet", "replace the faucet")).toBe(true);
+    expect(actionOverlapsQuote("Install new roof shingles", "replace the faucet")).toBe(false);
+    expect(actionOverlapsQuote("Evaluate reported condition — recommend qualified professional assessment", "black stuff on the ceiling")).toBe(true);
+    const s1 = src(1, "Kitchen: replace the faucet.");
+    const out = modelOutputToCandidates([s1], { items: [item({ proposedAction: "Replace water heater" })], clarifications: [] }, "anthropic:m");
+    expect(out.candidates).toHaveLength(0);
+    expect(out.report.droppedItems[0].reason).toMatch(/not about the quoted words/);
+  });
+
+  it("caps model confidence unless the rules engine found the same item", () => {
+    const s1 = src(1, "Kitchen: replace the faucet. The owner wants a calm, modern look overall.");
+    const out = modelOutputToCandidates(
+      [s1],
+      { items: [item({ confidence: 0.97 }), item({ quote: "wants a calm, modern look overall", proposedAction: "Provide modern look overall", confidence: 0.95 })], clarifications: [] },
+      "anthropic:m",
+    );
+    expect(out.candidates).toHaveLength(2);
+    const [faucet, look] = corroborate(out.candidates, rulesCandidates([s1], ["Kitchen"]).candidates);
+    expect(faucet.confidence).toBe(0.97); // rules engine also found "replace the faucet"
+    expect(look.confidence).toBe(UNCORROBORATED_MAX_CONFIDENCE);
+    expect(isHighConfidence(look.confidence, [])).toBe(false);
   });
 });

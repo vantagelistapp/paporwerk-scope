@@ -11,22 +11,38 @@ transcripts, typed notes, project notes and photo captions/descriptions, then su
 
 - Every suggestion links to the exact words it came from and shows a confidence level. Anything that needs a site
   visit is flagged **Field check**. Nothing goes into the scope or into documents until someone taps **Accept**.
-  (There is also **Accept all high-confidence**.)
+  (There is also **Accept all high-confidence**. It only accepts AI suggestions that the built-in engine also found
+  in the same words; AI-only suggestions always need their own tap.)
 - Quantities are only kept when the same number appears in what was said or typed. The built-in rules engine
-  re-checks every number, and suggestions that don't quote the notes word for word are discarded.
+  re-checks every number. Suggestions are discarded when they don't quote the notes word for word, when the quote
+  is shorter than 3 words / 12 characters, or when the suggested work isn't about the quoted words.
+- Items the free engine already created from a voice note stay in the scope (and in documents) while AI
+  suggestions for the same words are reviewed. They are replaced only when someone accepts the suggestion.
 - Customer names, emails, phone numbers and addresses are masked before any text is sent to Anthropic.
 - Voice notes are still processed automatically by the free engine when they are captured. Paid AI only runs when
   someone taps the button, after the app shows them an estimated cost.
 
 ## Three things must all be on before any money is spent
 
-1. **Installation switch**: Railway variables (below). `AI_DRAFTING_ENABLED=false` turns AI off for every
-   company at once, which makes it the kill switch.
+These three checks gate **every** paid AI call in the app — Draft scope, the "Suggest description" button on
+photos, and server transcription of recordings — not just drafting. They are checked again, under a lock, right
+before each call.
+
+1. **Installation switch**: Railway variables (below). `AI_DRAFTING_ENABLED=false` turns ALL paid AI off for every
+   company at once (drafting, photo descriptions, transcription), which makes it the kill switch.
 2. **Company switch**: an owner or admin opens **More → AI drafting** and selects **On**. Each company starts
    with it **Off**.
-3. **Spending limits**: the run must fit under the company's monthly cap (its plan allowance or a lower cap the
-   company chooses) **and** under the installation-wide cap. When a cap is reached, drafting goes back to the
-   free engine and the app says why.
+3. **Spending limits**: each call's estimate must fit under the company's monthly cap (its plan allowance or a
+   lower cap the company chooses) **and** under the installation-wide cap. When a cap is reached, drafting goes
+   back to the free engine and the app says why.
+
+How the caps are counted:
+- Each paid call **reserves** its estimated cost before it starts (one at a time, under a database lock), so two
+  people drafting at the same moment can't both slip under the cap and overshoot it together. When the call
+  finishes the reservation is replaced by the actual cost.
+- Calls that fail **after** Anthropic billed them (reply cut off at the output limit, refused, or not valid JSON)
+  are recorded at their real cost and count toward both caps.
+- If the server dies mid-call, its reservation keeps counting for the rest of the month (errs on the safe side).
 
 ## Step 1: Create an Anthropic API key
 
@@ -51,14 +67,19 @@ In Railway, open the web service, go to **Variables**, and add:
 | `AI_DRAFT_RATE_LIMIT_PER_HOUR` | *(optional)* `20` | maximum draft runs per company per hour |
 
 Optional: **AI photo descriptions** (vision). Add `AI_VISION_PROVIDER=anthropic`. This turns on the "Suggest
-description" button on photos. It also adds a checkbox to Draft scope that describes photos with no caption
+description" button on photos (it only works for companies that switched AI on, within their cap). It also adds a checkbox to Draft scope that describes photos with no caption
 before drafting. Those descriptions stay marked as unconfirmed AI text, and items drafted from them are always
 flagged **Field check**.
 
 Railway redeploys automatically when you save the variables. Then open **More → AI drafting** in the app, select
 **On**, and set a cap if you want one lower than the plan's.
 
-**Worker (optional).** Draft runs use the Postgres job queue. The web server processes each run right after the
+Optional: **server transcription** (`AI_TRANSCRIPTION_PROVIDER=openai` + `OPENAI_API_KEY`) is paid as well and goes
+through the same three checks. Without them, recordings keep the browser's free transcript or are typed by hand.
+
+**Worker (optional).** Draft runs use the Postgres job queue. A run is executed at most once: if a worker dies
+mid-run, the run is marked failed (never re-run automatically, so paid calls are never repeated) and the user can
+start a new one. Only one run per project can be queued or running at a time. The web server processes each run right after the
 button is tapped, and the screen polls for progress, so no extra service is needed. If you want a background
 worker for very large runs, add a second Railway service from this repo with the start command `npm run worker`
 and the same variables.
@@ -74,6 +95,9 @@ Prices are from Anthropic's current list (per million tokens):
 | Claude Haiku 5.5 | $0.10 | $0.50 |
 
 "Thinking" tokens are billed as output. The app records each run's actual cost from Anthropic's usage report.
+
+Notes are sent in batches of about 12,000 characters (a big walkthrough becomes several calls), so a reply is
+never cut off by the output limit (32,000 tokens per batch).
 
 **One typical walkthrough** (about 10 voice or typed notes, roughly 4,000 characters, about 15 suggestions):
 about 3,500 input tokens (instructions + notes) and 3,000–4,000 output tokens. That is **about $0.08–$0.10 per run** on Opus 5.5 (about
@@ -98,8 +122,9 @@ An installation cap of `20000000` ($20) is enough for a few small crews. Raise i
 
 ## Turning it off
 
-Set `AI_DRAFTING_ENABLED=false` (or `AI_GLOBAL_MONTHLY_LIMIT_MICROS=0`) in Railway. Drafting keeps working on
-the free engine, and suggestions already drafted stay as they are.
+Set `AI_DRAFTING_ENABLED=false` (or `AI_GLOBAL_MONTHLY_LIMIT_MICROS=0`) in Railway. Every paid AI path stops at
+once: drafting keeps working on the free engine, "Suggest description" and server transcription say AI is off, and
+suggestions already drafted stay as they are.
 
 ## Safety notes (for reference)
 
@@ -109,4 +134,5 @@ the free engine, and suggestions already drafted stay as they are.
 - Hazard language (mould, asbestos, structural and so on) is always rewritten as "recommend evaluation by a
   qualified professional" and flagged.
 - Audit events: `ai_draft.start`, `ai_draft.complete`, `ai_draft.fail`, `ai_draft.accept`, `ai_draft.reject`,
-  `org.ai_settings_update`. Every paid call is also recorded in `ai_usage`, including blocked calls.
+  `org.ai_settings_update`. Every paid call is also recorded in `ai_usage` (`ok`, `failed` with its billed cost,
+  `blocked`, or `reserved` while in flight).

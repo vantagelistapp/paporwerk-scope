@@ -323,19 +323,38 @@ export async function updateScopeItem(ctx: OrgContext, id: string, input: ScopeI
 export async function confirmScopeItem(ctx: OrgContext, id: string): Promise<ScopeItem> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, scopeItems, id, "Scope item");
+  await assertItemEditable(ctx, cur);
   const flags = flagsAfterConfirm(asFlags(cur.reviewFlags));
-  const [row] = await db
-    .update(scopeItems)
-    .set({ reviewFlags: flags, needsReview: flags.length > 0, userConfirmedAt: new Date(), updatedBy: ctx.userId, updatedAt: new Date() })
-    .where(inOrg(ctx, scopeItems, eq(scopeItems.id, id)))
-    .returning();
-  await audit(ctx, "scope_item.confirm", { type: "scope_item", id }, { projectId: cur.projectId });
-  return row;
+  const replaces = Array.isArray(cur.draftReplaces) ? (cur.draftReplaces as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(scopeItems)
+      .set({ reviewFlags: flags, needsReview: flags.length > 0, userConfirmedAt: new Date(), updatedBy: ctx.userId, updatedAt: new Date(), draftReplaces: null })
+      .where(inOrg(ctx, scopeItems, eq(scopeItems.id, id)))
+      .returning();
+    // Accepting a drafted suggestion retires the per-capture items it replaces — only while they are
+    // still untouched (never reviewed or edited, not drafted, not change-order lines).
+    let replaced: string[] = [];
+    if (replaces.length) {
+      const gone = await tx
+        .select({ id: scopeItems.id })
+        .from(scopeItems)
+        .where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, cur.projectId), inArray(scopeItems.id, replaces), isNull(scopeItems.userConfirmedAt), isNull(scopeItems.updatedBy), isNull(scopeItems.draftRunId), isNull(scopeItems.changeOrderId)));
+      replaced = gone.map((g) => g.id);
+      if (replaced.length) {
+        await tx.delete(measurements).where(inOrg(ctx, measurements, inArray(measurements.scopeItemId, replaced), eq(measurements.source, "spoken")));
+        await tx.delete(scopeItems).where(inOrg(ctx, scopeItems, inArray(scopeItems.id, replaced)));
+      }
+    }
+    await audit(ctx, "scope_item.confirm", { type: "scope_item", id }, { projectId: cur.projectId, ...(replaced.length ? { replaced } : {}) }, tx);
+    return row;
+  });
 }
 
 export async function resolveScopeItemFlag(ctx: OrgContext, id: string, code: ReviewFlagCode): Promise<ScopeItem> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, scopeItems, id, "Scope item");
+  await assertItemEditable(ctx, cur);
   const flags = asFlags(cur.reviewFlags).filter((f) => f.code !== code);
   const [row] = await db
     .update(scopeItems)
@@ -423,8 +442,10 @@ export async function reorderScopeItems(ctx: OrgContext, projectId: string, orde
   assertRole(ctx, "member");
   await projectOf(ctx, projectId);
   const ids = z.array(z.string().uuid()).max(2000).parse(orderedIds);
-  const found = ids.length ? await db.select({ id: scopeItems.id }).from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), inArray(scopeItems.id, ids))) : [];
+  const found = ids.length ? await db.select({ id: scopeItems.id, changeOrderId: scopeItems.changeOrderId }).from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), inArray(scopeItems.id, ids))) : [];
   if (found.length !== new Set(ids).size) throw invalid("Some items are not in this project");
+  // lines of a sent / approved change order are frozen (their order is part of the signed document)
+  for (const coId of new Set(found.map((f) => f.changeOrderId).filter((x): x is string => !!x))) await assertItemEditable(ctx, { changeOrderId: coId });
   await db.transaction(async (tx) => {
     for (let i = 0; i < ids.length; i++) await tx.update(scopeItems).set({ sortOrder: i }).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), eq(scopeItems.id, ids[i])));
   });

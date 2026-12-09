@@ -3,6 +3,7 @@ import type { ExtractionProvider } from "@/lib/contracts/ai";
 import { ExtractionResultSchema, type ExtractionInput, type ExtractionResult } from "@/lib/contracts/extraction";
 import { env } from "@/server/env";
 import { EXTRACTION_SYSTEM_PROMPT, estimateTokens, extractionUserPrompt, parseExtractionJson } from "@/server/ai/rules/prompt";
+import { afterBilling } from "@/server/ai/paid-error";
 import { callAnthropic, toStrictJsonSchema, tokenCostMicros } from "./anthropic-common";
 
 export { anthropicPrices } from "./anthropic-common";
@@ -18,7 +19,7 @@ const extractionSchema = () => (schemaCache ??= toStrictJsonSchema(ExtractionRes
 export function anthropicExtractionProvider(opts: { apiKey?: string; model?: string; fetchImpl?: typeof fetch } = {}): ExtractionProvider {
   const model = opts.model ?? env().ANTHROPIC_MODEL;
   const apiKey = opts.apiKey ?? env().ANTHROPIC_API_KEY;
-  return {
+  const provider: ExtractionProvider = {
     id: `anthropic:${model}`,
     paid: true,
     estimateCostMicros(input: ExtractionInput) {
@@ -30,10 +31,12 @@ export function anthropicExtractionProvider(opts: { apiKey?: string; model?: str
     async extract(input: ExtractionInput): Promise<ExtractionResult> {
       const reply = await callAnthropic({
         apiKey: apiKey ?? "", model, system: EXTRACTION_SYSTEM_PROMPT(), content: extractionUserPrompt(input), maxTokens: MAX_TOKENS,
-        effort: env().ANTHROPIC_EFFORT, jsonSchema: extractionSchema(), timeoutMs: 90_000, fetchImpl: opts.fetchImpl,
+        effort: env().ANTHROPIC_EFFORT, jsonSchema: extractionSchema(), timeoutMs: 90_000, fetchImpl: opts.fetchImpl, estimateMicros: provider.estimateCostMicros(input),
       });
-      const parsed = parseExtractionJson(reply.text);
+      // billed: a parse failure still costs reply.costMicros (PaidCallError → metered records it)
+      const parsed = afterBilling(reply.costMicros, () => parseExtractionJson(reply.text));
       return { ...parsed, engine: `anthropic:${model}` } as ExtractionResult;
     },
   };
+  return provider;
 }

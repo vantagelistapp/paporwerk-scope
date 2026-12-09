@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
 import {
@@ -19,6 +19,7 @@ import {
   users,
 } from "@/server/db/schema";
 import type { DbOrTx } from "@/server/db";
+import type { DocumentSnapshot } from "@/lib/contracts/document";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
@@ -32,8 +33,9 @@ import { priceSignedDocument } from "@/lib/calc/signed";
 import { csvCell, formatCoNumber, modifiedQuantity, quantityDelta, type BaselineItem } from "@/lib/calc/contract";
 import { baselineItems, getContractBaseline } from "./contract";
 import { QTY_RULE } from "@/lib/calc/validate";
-import { dec } from "@/lib/calc/decimal";
-import { computeProjectPricing, estimateToSettings, isPriceable, itemToPricingLine, zDecimal, zUnit, type ScopeItemRow } from "./estimates";
+import { dec, qtyStr } from "@/lib/calc/decimal";
+import type { PricingSettings } from "@/lib/calc/pricing";
+import { computeProjectPricing, contractPricingSettings, estimateToSettings, isPriceable, itemToPricingLine, lockDraftChangeOrder, zDecimal, zUnit, type ScopeItemRow } from "./estimates";
 
 export const CHANGE_ORDER_REASONS = ["customer_request", "hidden_condition", "design_change", "code_requirement", "other"] as const;
 export type ChangeOrderReason = (typeof CHANGE_ORDER_REASONS)[number];
@@ -147,20 +149,53 @@ export async function updateChangeOrder(ctx: OrgContext, coId: string, input: Pa
 
 const zReason = (label: string) => z.string().trim().min(3, `${label} is required`).max(2000);
 
-async function lineCount(ctx: OrgContext, coId: string) {
-  const [{ n }] = await db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.changeOrderId, coId)));
+async function lineCount(ctx: OrgContext, coId: string, q: DbOrTx = db) {
+  const [{ n }] = await q.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.changeOrderId, coId)));
   return n;
 }
 
-/** True when a client e-signature was completed on a document of this change order. */
-async function hasCompletedSignature(ctx: OrgContext, coId: string) {
-  const [r] = await db
-    .select({ id: signatureRequests.id })
+/** Locked totals of an approval. */
+interface ApprovalTotals {
+  subtotal: string;
+  tax: string;
+  total: string;
+  /** Signed revision the totals come from (client e-signature approvals). */
+  revisionId?: string;
+  revisionCode?: string;
+}
+
+/**
+ * The client-signed revision that approves this change order, or null. Only a signature on the
+ * change-order document's CURRENT approved revision counts (an approval supersedes earlier
+ * revisions): a stale signature on an earlier revision is ignored. The approval is locked at the
+ * signed revision's own snapshot total — the price the client actually signed.
+ */
+async function signedApproval(ctx: OrgContext, coId: string): Promise<ApprovalTotals | null> {
+  const rows = await db
+    .select({ revisionId: documentRevisions.id, revisionCode: documentRevisions.revisionCode, snapshot: documentRevisions.snapshot, signedAt: signatureRequests.signedAt })
     .from(signatureRequests)
     .innerJoin(documents, and(eq(documents.id, signatureRequests.documentId), eq(documents.orgId, ctx.orgId)))
-    .where(inOrg(ctx, signatureRequests, eq(documents.changeOrderId, coId), eq(signatureRequests.status, "signed")))
+    .innerJoin(documentRevisions, and(eq(documentRevisions.id, signatureRequests.revisionId), eq(documentRevisions.orgId, ctx.orgId)))
+    .where(
+      inOrg(
+        ctx,
+        signatureRequests,
+        eq(documents.changeOrderId, coId),
+        eq(documents.kind, "change_order"),
+        eq(signatureRequests.status, "signed"),
+        eq(documentRevisions.status, "approved"), // = the document's latest approved revision
+        eq(signatureRequests.snapshotSha256, documentRevisions.snapshotSha256),
+      ),
+    )
+    .orderBy(desc(signatureRequests.signedAt))
     .limit(1);
-  return !!r;
+  const r = rows[0];
+  if (!r) return null;
+  const snap = r.snapshot as DocumentSnapshot;
+  const block = snap.sections?.flatMap((s) => s.blocks).find((b) => b.type === "pricing");
+  if (block && block.type === "pricing") return { subtotal: block.pricing.subtotal, tax: block.pricing.tax, total: block.pricing.total, revisionId: r.revisionId, revisionCode: r.revisionCode };
+  // the signed revision showed no price: lock the current computed price (lines are locked since "Sent")
+  return { subtotal: "", tax: "", total: "", revisionId: r.revisionId, revisionCode: r.revisionCode };
 }
 
 /** Withdraws open signature links for this change order's documents (content is changing / void). */
@@ -176,24 +211,36 @@ async function revokeOpenSignatures(ctx: OrgContext, co: ChangeOrderRow, tx: DbO
     await audit(ctx, "signature.revoke", { type: "signature_request", id: r.id }, { projectId: co.projectId, documentId: r.documentId, revisionId: r.revisionId, changeOrderId: co.id, auto: true }, tx);
 }
 
-/** Locks the price of a change order at approval (signed totals: credits negative). */
-async function approve(ctx: OrgContext, co: ChangeOrderRow, method: ApprovalMethod, note: string | null) {
-  const cur = co.status as ChangeOrderStatus;
-  if (!(CHANGE_ORDER_TRANSITIONS[cur] ?? []).includes("approved")) throw invalid(`A ${cur} change order cannot be approved.`);
-  if ((await lineCount(ctx, co.id)) === 0) throw invalid("Add at least one line before approving the change order.");
-  const pricing = await computeProjectPricing(ctx, co.projectId, { changeOrderId: co.id });
+/**
+ * Locks the price of a change order at approval (signed totals: credits negative). The change
+ * order row is locked FOR UPDATE first and the price is computed inside the same transaction; every
+ * line mutation takes the same lock (lockDraftChangeOrder), so no line can change in between.
+ */
+async function approve(ctx: OrgContext, coIn: ChangeOrderRow, method: ApprovalMethod, note: string | null, signed: ApprovalTotals | null = null) {
   const now = new Date();
   return db.transaction(async (tx) => {
+    const [co] = await tx.select().from(changeOrders).where(inOrg(ctx, changeOrders, eq(changeOrders.id, coIn.id))).for("update");
+    if (!co) throw notFound("Change order");
+    if (co.status === "approved") return co;
+    const cur = co.status as ChangeOrderStatus;
+    if (!(CHANGE_ORDER_TRANSITIONS[cur] ?? []).includes("approved")) throw invalid(`A ${cur} change order cannot be approved.`);
+    if ((await lineCount(ctx, co.id, tx)) === 0) throw invalid("Add at least one line before approving the change order.");
+    const totals: ApprovalTotals =
+      signed && signed.total !== ""
+        ? signed
+        : { ...(await computeProjectPricing(ctx, co.projectId, { changeOrderId: co.id, tx })).result, ...(signed ? { revisionId: signed.revisionId, revisionCode: signed.revisionCode } : {}) };
     const [row] = await tx
       .update(changeOrders)
       .set({
         status: "approved", approvalMethod: method, approvalNote: note, approvedAt: now, approvedBy: ctx.userId,
-        approvedSubtotal: pricing.result.subtotal, approvedTax: pricing.result.tax, approvedTotal: pricing.result.total, updatedAt: now,
+        approvedSubtotal: totals.subtotal, approvedTax: totals.tax, approvedTotal: totals.total, updatedAt: now,
       })
       .where(inOrg(ctx, changeOrders, eq(changeOrders.id, co.id), eq(changeOrders.status, cur)))
       .returning();
     if (!row) throw invalid("The change order was changed by someone else. Reload and try again.");
-    await audit(ctx, "change_order.approve", { type: "change_order", id: co.id }, { projectId: co.projectId, from: cur, to: "approved", method, note, total: pricing.result.total }, tx);
+    await audit(ctx, "change_order.approve", { type: "change_order", id: co.id }, {
+      projectId: co.projectId, from: cur, to: "approved", method, note, total: totals.total, ...(totals.revisionId ? { revisionId: totals.revisionId, revisionCode: totals.revisionCode } : {}),
+    }, tx);
     return row;
   });
 }
@@ -216,9 +263,12 @@ export async function markChangeOrderStatus(
   const next = z.enum(["draft", "issued", "acknowledged", "declined", "void"]).parse(status);
   const co = await ownedCo(ctx, changeOrderId);
   const cur = co.status as ChangeOrderStatus;
-  if (next === "acknowledged" && (await hasCompletedSignature(ctx, co.id))) {
-    if (cur === "approved") return co;
-    return approve(ctx, co, "client_signature", null);
+  if (next === "acknowledged") {
+    const signed = await signedApproval(ctx, co.id);
+    if (signed) {
+      if (cur === "approved") return co;
+      return approve(ctx, co, "client_signature", null, signed);
+    }
   }
   if (cur === next) return co;
   if (cur === "approved" && next !== "void") throw invalid(`${formatCoNumber(co.number)} is approved and locked. Void it (with a reason) and create a new change order instead.`);
@@ -298,9 +348,12 @@ export async function listChangeOrders(ctx: OrgContext, projectId: string): Prom
     db.select().from(estimates).where(inOrg(ctx, estimates, eq(estimates.projectId, projectId))).limit(1),
     db.select().from(organizations).where(eq(organizations.id, ctx.orgId)).limit(1),
   ]);
-  const settings = estimateToSettings(
-    est ?? { taxRatePct: org?.defaultTaxRatePct ?? "0", defaultMarkupPct: org?.defaultMarkupPct ?? "0", defaultWastePct: org?.defaultWastePct ?? "0", discountType: "none", discountValue: "0", taxBasis: "taxable_items" },
-  );
+  // same settings as computeProjectPricing for change orders: the contract's, when there is one
+  const settings =
+    (await contractPricingSettings(ctx, projectId)) ??
+    estimateToSettings(
+      est ?? { taxRatePct: org?.defaultTaxRatePct ?? "0", defaultMarkupPct: org?.defaultMarkupPct ?? "0", defaultWastePct: org?.defaultWastePct ?? "0", discountType: "none", discountValue: "0", taxBasis: "taxable_items" },
+    );
   return cos.map((co) => {
     const lines = items.filter((i) => i.changeOrderId === co.id);
     const priced = lines.filter(isPriceable);
@@ -484,7 +537,10 @@ export async function addChangeOrderLine(ctx: OrgContext, coId: string, input: C
   if (area && area.projectId !== co.projectId) throw notFound("Area");
   const trace: TraceRef[] = [{ kind: "user_instruction", userId: ctx.userId, at: new Date().toISOString(), note: `Added to change order #${co.number}` }];
   const hasQty = d.quantity !== undefined && d.quantity !== null;
-  const [row] = await db
+  const sortOrder = await nextSort(co.id, ctx.orgId);
+  const [row] = await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    return tx
     .insert(scopeItems)
     .values({
       orgId: ctx.orgId,
@@ -505,12 +561,13 @@ export async function addChangeOrderLine(ctx: OrgContext, coId: string, input: C
       isCredit: d.isCredit ?? false,
       coChange: d.isCredit ? "remove" : "add",
       pricingEnabled: d.pricingEnabled ?? true,
-      sortOrder: await nextSort(co.id, ctx.orgId),
+      sortOrder,
       userConfirmedAt: new Date(),
       createdBy: ctx.userId,
       updatedBy: ctx.userId,
     })
     .returning();
+  });
   await audit(ctx, "change_order.line_add", { type: "scope_item", id: row.id }, { projectId: co.projectId, changeOrderId: co.id, isCredit: row.isCredit });
   return row;
 }
@@ -532,8 +589,16 @@ export async function copyScopeItemsToChangeOrder(ctx: OrgContext, coId: string,
   if (src.length !== new Set(ids).size || src.some((s) => s.projectId !== co.projectId || s.changeOrderId !== null)) throw notFound("Scope item");
   const order = new Map(ids.map((id, i) => [id, i]));
   src.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  if (m === "credit") {
+    // a contract item can only be removed once across all live change orders
+    const baseline = await getContractBaseline(ctx, co.projectId);
+    const inBaseline = new Set(baselineItems(baseline).map((i) => i.id));
+    const eff = await effectiveQuantities(ctx, co.projectId, src.filter((x) => inBaseline.has(x.id)).map((x) => x.id));
+    for (const x of src) if (eff.get(x.id)?.removedIn) throw invalid(`“${x.proposedAction}” was already removed from the contract in ${eff.get(x.id)!.removedIn}.`);
+  }
   let sort = await nextSort(co.id, ctx.orgId);
   return db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
     const out: ScopeItemRow[] = [];
     for (const s of src) {
       const prevTrace = Array.isArray(s.trace) ? (s.trace as TraceRef[]) : [];
@@ -588,11 +653,14 @@ export async function updateChangeOrderLine(ctx: OrgContext, itemId: string, inp
     const a = await owned(ctx, areas, d.areaId, "Area");
     if (a.projectId !== co.projectId) throw notFound("Area");
   }
-  const [row] = await db
-    .update(scopeItems)
-    .set({ ...d, updatedAt: new Date(), updatedBy: ctx.userId })
-    .where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)))
-    .returning();
+  const [row] = await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    return tx
+      .update(scopeItems)
+      .set({ ...d, updatedAt: new Date(), updatedBy: ctx.userId })
+      .where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)))
+      .returning();
+  });
   await audit(ctx, "change_order.line_update", { type: "scope_item", id: item.id }, { projectId: co.projectId, changeOrderId: co.id, fields: Object.keys(input) });
   return row;
 }
@@ -601,7 +669,10 @@ export async function removeChangeOrderLine(ctx: OrgContext, itemId: string) {
   assertRole(ctx, "member");
   const { item, co } = await ownedCoLine(ctx, itemId);
   assertDraft(co);
-  await db.delete(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)));
+  await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    await tx.delete(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)));
+  });
   await audit(ctx, "change_order.line_remove", { type: "scope_item", id: item.id }, { projectId: co.projectId, changeOrderId: co.id });
 }
 
@@ -612,14 +683,20 @@ export async function linkChangeOrderLinePhoto(ctx: OrgContext, itemId: string, 
   assertDraft(co);
   const p = await owned(ctx, photos, photoId, "Photo");
   if (p.projectId !== co.projectId) throw notFound("Photo");
-  await db.insert(scopeItemPhotos).values({ scopeItemId: item.id, photoId: p.id, orgId: ctx.orgId }).onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    await tx.insert(scopeItemPhotos).values({ scopeItemId: item.id, photoId: p.id, orgId: ctx.orgId }).onConflictDoNothing();
+  });
   await audit(ctx, "change_order.photo_link", { type: "scope_item", id: item.id }, { projectId: co.projectId, photoId: p.id });
 }
 export async function unlinkChangeOrderLinePhoto(ctx: OrgContext, itemId: string, photoId: string) {
   assertRole(ctx, "member");
   const { item, co } = await ownedCoLine(ctx, itemId);
   assertDraft(co);
-  await db.delete(scopeItemPhotos).where(inOrg(ctx, scopeItemPhotos, eq(scopeItemPhotos.scopeItemId, item.id), eq(scopeItemPhotos.photoId, photoId)));
+  await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    await tx.delete(scopeItemPhotos).where(inOrg(ctx, scopeItemPhotos, eq(scopeItemPhotos.scopeItemId, item.id), eq(scopeItemPhotos.photoId, photoId)));
+  });
   await audit(ctx, "change_order.photo_unlink", { type: "scope_item", id: item.id }, { projectId: co.projectId, photoId });
 }
 
@@ -642,11 +719,56 @@ function baselineTrace(ctx: OrgContext, co: ChangeOrderRow, b: BaselineItem, wha
   return [{ kind: "user_instruction", userId: ctx.userId, at: new Date().toISOString(), note: `${what} contract item ${b.ref ?? ""} (${revisionCode ?? "baseline"}) in ${formatCoNumber(co.number)}`.replace(/\s+/g, " ") }];
 }
 
+/** Effective contract state of a baseline item across live change orders. */
+export interface EffectiveQuantity {
+  /** baseline quantity ± every non-void, non-declined change-order line on the item (null = no contract quantity). */
+  quantity: string | null;
+  /** CO-00X that removed the item, when one did. */
+  removedIn: string | null;
+}
+
+/**
+ * Effective quantity of contract items = baseline quantity + all non-void, non-declined change
+ * orders (drafts included, so two open change orders can't both remove the same item):
+ *  - "remove" lines take the item out (removedIn),
+ *  - "modify" lines add / subtract their |delta|,
+ *  - lines copied from the item as extra work ("add") add their quantity.
+ */
+export async function effectiveQuantities(ctx: OrgContext, projectId: string, itemIds: string[], q: DbOrTx = db): Promise<Map<string, EffectiveQuantity>> {
+  const out = new Map<string, EffectiveQuantity>();
+  if (!itemIds.length) return out;
+  const baseline = await getContractBaseline(ctx, projectId);
+  const byId = new Map(baselineItems(baseline).map((i) => [i.id, i]));
+  const lines = await q
+    .select({ src: scopeItems.sourceItemId, coChange: scopeItems.coChange, isCredit: scopeItems.isCredit, quantity: scopeItems.quantity, number: changeOrders.number })
+    .from(scopeItems)
+    .innerJoin(changeOrders, and(eq(changeOrders.id, scopeItems.changeOrderId), eq(changeOrders.orgId, ctx.orgId)))
+    .where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), inArray(scopeItems.sourceItemId, itemIds), notInArray(changeOrders.status, ["void", "declined"])))
+    .orderBy(asc(changeOrders.number));
+  for (const id of itemIds) {
+    const b = byId.get(id);
+    let qty = b?.quantity != null ? dec(b.quantity) : null;
+    let removedIn: string | null = null;
+    for (const l of lines.filter((x) => x.src === id)) {
+      const change = l.coChange ?? (l.isCredit ? "remove" : "add");
+      if (change === "remove") removedIn ??= formatCoNumber(l.number);
+      else if (l.quantity !== null && qty !== null) qty = change === "modify" && l.isCredit ? qty.minus(dec(l.quantity)) : qty.plus(dec(l.quantity));
+    }
+    out.set(id, { quantity: qty === null ? null : qtyStr(qty), removedIn });
+  }
+  return out;
+}
+
 /**
  * Adds lines that remove or change the quantity of items in the contract baseline. Lines are
- * priced with the BASELINE unit costs (the price the client agreed to):
- *  - remove: credit of the full baseline quantity;
- *  - modify: |new − baseline| at the same unit costs; a credit when the quantity goes down.
+ * priced with the BASELINE unit costs and settings (the price the client agreed to), relative to
+ * the item's EFFECTIVE quantity (baseline + earlier live change orders):
+ *  - remove: credit of the effective quantity, incl. the item's flat labor / equipment; an item
+ *    can only be removed once;
+ *  - modify: |new − effective| at the same unit costs; a credit when the quantity goes down.
+ *    Flat parts (labor hours × rate, equipment) don't depend on quantity, so they are NOT copied:
+ *    the line equals the new line total minus the current line total.
+ * Waste / markup are copied resolved (the contract's defaults when the item had none).
  * One line per baseline item per change order.
  */
 export async function addBaselineChanges(ctx: OrgContext, coId: string, input: z.input<typeof BaselineChangeInput>): Promise<ScopeItemRow[]> {
@@ -657,46 +779,54 @@ export async function addBaselineChanges(ctx: OrgContext, coId: string, input: z
   const changes = BaselineChangeInput.parse(input);
   const baseline = await getContractBaseline(ctx, co.projectId);
   if (!baseline) throw invalid("This project has no approved contract yet. Approve the Scope of Work first.");
+  const settings = (baseline.settings ?? {}) as PricingSettings;
   const byId = new Map(baselineItems(baseline).map((i) => [i.id, i]));
-  const existing = await db
-    .select({ src: scopeItems.sourceItemId })
-    .from(scopeItems)
-    .where(inOrg(ctx, scopeItems, eq(scopeItems.changeOrderId, co.id), inArray(scopeItems.coChange, ["remove", "modify"])));
-  const taken = new Set(existing.map((e) => e.src));
-  const seen = new Set<string>();
-  const rows: (typeof scopeItems.$inferInsert)[] = [];
-  let sort = await nextSort(co.id, ctx.orgId);
-  for (const c of changes) {
-    const b = byId.get(c.itemId);
-    if (!b) throw notFound("Contract item");
-    if (taken.has(b.id) || seen.has(b.id)) throw invalid(`“${b.proposedAction}” is already changed in this change order.`);
-    seen.add(b.id);
-    const common = {
-      orgId: ctx.orgId, projectId: co.projectId, changeOrderId: co.id, areaId: b.areaId, locationLabel: b.location, trade: b.trade, category: b.category,
-      unit: b.unit, materialUnitCost: b.materialUnitCost, laborUnitCost: b.laborUnitCost, laborHours: b.laborHours, laborRate: b.laborRate,
-      equipmentCost: b.equipmentCost, wastePct: b.wastePct, markupPct: b.markupPct, taxable: b.taxable, pricingEnabled: b.pricingEnabled,
-      status: "proposed", origin: "manual", sourceItemId: b.id, sortOrder: sort++, userConfirmedAt: new Date(), createdBy: ctx.userId, updatedBy: ctx.userId,
-    } satisfies Partial<typeof scopeItems.$inferInsert>;
-    if (c.action === "remove") {
-      rows.push({
-        ...common, coChange: "remove", isCredit: true, proposedAction: `Remove from contract: ${b.proposedAction}`,
-        quantity: b.quantity, quantityStatus: b.quantity === null ? "missing" : "confirmed", baselineQuantity: b.quantity,
-        trace: baselineTrace(ctx, co, b, "Removed", baseline.revisionCode),
-      });
-    } else {
-      if (b.quantity === null) throw invalid(`“${b.proposedAction}” has no contract quantity. Remove it and add a new line instead.`);
-      if (c.newQuantity === null || c.newQuantity === undefined) throw invalid("Enter the new quantity");
-      const q = quantityDelta(b.quantity, c.newQuantity);
-      if (q.zero) throw invalid(`The new quantity for “${b.proposedAction}” is the same as the contract.`);
-      rows.push({
-        ...common, coChange: "modify", isCredit: q.isCredit, proposedAction: `Change quantity: ${b.proposedAction}`,
-        quantity: q.quantity, quantityStatus: "confirmed", baselineQuantity: b.quantity,
-        quantityNote: `Contract ${dec(b.quantity).toString()} → ${dec(c.newQuantity).toString()}${b.unit ? ` ${b.unit}` : ""}`,
-        trace: baselineTrace(ctx, co, b, "Changed quantity of", baseline.revisionCode),
-      });
-    }
-  }
   return db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    const existing = await tx
+      .select({ src: scopeItems.sourceItemId })
+      .from(scopeItems)
+      .where(inOrg(ctx, scopeItems, eq(scopeItems.changeOrderId, co.id), inArray(scopeItems.coChange, ["remove", "modify"])));
+    const taken = new Set(existing.map((e) => e.src));
+    const seen = new Set<string>();
+    const eff = await effectiveQuantities(ctx, co.projectId, changes.map((c) => c.itemId), tx);
+    const rows: (typeof scopeItems.$inferInsert)[] = [];
+    let sort = await nextSort(co.id, ctx.orgId);
+    for (const c of changes) {
+      const b = byId.get(c.itemId);
+      if (!b) throw notFound("Contract item");
+      if (taken.has(b.id) || seen.has(b.id)) throw invalid(`“${b.proposedAction}” is already changed in this change order.`);
+      seen.add(b.id);
+      const e = eff.get(b.id) ?? { quantity: b.quantity, removedIn: null };
+      if (e.removedIn) throw invalid(`“${b.proposedAction}” was already removed from the contract in ${e.removedIn}.`);
+      const common = {
+        orgId: ctx.orgId, projectId: co.projectId, changeOrderId: co.id, areaId: b.areaId, locationLabel: b.location, trade: b.trade, category: b.category,
+        unit: b.unit, materialUnitCost: b.materialUnitCost, laborUnitCost: b.laborUnitCost, laborHours: b.laborHours, laborRate: b.laborRate,
+        equipmentCost: b.equipmentCost, wastePct: b.wastePct ?? (settings.defaultWastePct != null ? String(settings.defaultWastePct) : null),
+        markupPct: b.markupPct ?? (settings.defaultMarkupPct != null ? String(settings.defaultMarkupPct) : null), taxable: b.taxable, pricingEnabled: b.pricingEnabled,
+        status: "proposed", origin: "manual", sourceItemId: b.id, sortOrder: sort++, userConfirmedAt: new Date(), createdBy: ctx.userId, updatedBy: ctx.userId,
+      } satisfies Partial<typeof scopeItems.$inferInsert>;
+      if (c.action === "remove") {
+        if (e.quantity !== null && !dec(e.quantity).isPositive()) throw invalid(`“${b.proposedAction}” has no remaining contract quantity to remove.`);
+        rows.push({
+          ...common, coChange: "remove", isCredit: true, proposedAction: `Remove from contract: ${b.proposedAction}`,
+          quantity: e.quantity, quantityStatus: e.quantity === null ? "missing" : "confirmed", baselineQuantity: e.quantity,
+          trace: baselineTrace(ctx, co, b, "Removed", baseline.revisionCode),
+        });
+      } else {
+        if (b.quantity === null || e.quantity === null) throw invalid(`“${b.proposedAction}” has no contract quantity. Remove it and add a new line instead.`);
+        if (c.newQuantity === null || c.newQuantity === undefined) throw invalid("Enter the new quantity");
+        const q = quantityDelta(e.quantity, c.newQuantity);
+        if (q.zero) throw invalid(`The new quantity for “${b.proposedAction}” is the same as the contract.`);
+        rows.push({
+          ...common, coChange: "modify", isCredit: q.isCredit, proposedAction: `Change quantity: ${b.proposedAction}`,
+          laborHours: null, laborRate: b.laborUnitCost ? b.laborRate : null, equipmentCost: null, // flat parts unchanged by a quantity change
+          quantity: q.quantity, quantityStatus: "confirmed", baselineQuantity: e.quantity,
+          quantityNote: `Contract ${dec(e.quantity).toString()} → ${dec(c.newQuantity).toString()}${b.unit ? ` ${b.unit}` : ""}`,
+          trace: baselineTrace(ctx, co, b, "Changed quantity of", baseline.revisionCode),
+        });
+      }
+    }
     const out = await tx.insert(scopeItems).values(rows).returning();
     await audit(ctx, "change_order.baseline_changes", { type: "change_order", id: co.id }, { projectId: co.projectId, changeOrderId: co.id, count: out.length, baselineId: baseline.id, changes }, tx);
     return out;
@@ -713,11 +843,14 @@ export async function setModifyLineQuantity(ctx: OrgContext, itemId: string, new
   if (nq === null || nq === undefined) throw invalid("Enter the new quantity");
   const q = quantityDelta(item.baselineQuantity, nq);
   if (q.zero) throw invalid("The new quantity is the same as the contract. Remove the line instead.");
-  const [row] = await db
-    .update(scopeItems)
-    .set({ quantity: q.quantity, isCredit: q.isCredit, quantityNote: `Contract ${dec(item.baselineQuantity).toString()} → ${dec(nq).toString()}${item.unit ? ` ${item.unit}` : ""}`, updatedAt: new Date(), updatedBy: ctx.userId })
-    .where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)))
-    .returning();
+  const [row] = await db.transaction(async (tx) => {
+    await lockDraftChangeOrder(ctx, tx, co.id);
+    return tx
+      .update(scopeItems)
+      .set({ quantity: q.quantity, isCredit: q.isCredit, quantityNote: `Contract ${dec(item.baselineQuantity!).toString()} → ${dec(nq).toString()}${item.unit ? ` ${item.unit}` : ""}`, updatedAt: new Date(), updatedBy: ctx.userId })
+      .where(inOrg(ctx, scopeItems, eq(scopeItems.id, item.id)))
+      .returning();
+  });
   await audit(ctx, "change_order.line_update", { type: "scope_item", id: item.id }, { projectId: co.projectId, changeOrderId: co.id, fields: ["newQuantity"], newQuantity: nq });
   return row;
 }

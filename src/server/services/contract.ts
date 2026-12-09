@@ -1,13 +1,14 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
-import { db } from "@/server/db";
+import { db, type DbOrTx } from "@/server/db";
 import { changeOrders, contractBaselines, documentRevisions, documents, projects, scopeItems } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { inOrg, owned } from "@/server/tenancy";
 import { audit } from "@/server/audit";
-import type { DocumentSnapshot } from "@/lib/contracts/document";
+import type { DocumentSnapshot, SnapshotScopeItem } from "@/lib/contracts/document";
+import type { PricingSettings } from "@/lib/calc/pricing";
 import { priceSignedDocument } from "@/lib/calc/signed";
-import { summarizeContract, type BaselineItem, type ContractSummary } from "@/lib/calc/contract";
+import { baselineLineInput, summarizeContract, type BaselineItem, type ContractSummary } from "@/lib/calc/contract";
 import { computeProjectPricing, isPriceable, itemToPricingLine } from "./estimates";
 
 /**
@@ -15,10 +16,13 @@ import { computeProjectPricing, isPriceable, itemToPricingLine } from "./estimat
  *
  * The baseline is captured from a Scope of Work revision:
  *  - on approval (documents.approveRevision → captureBaselineForRevision, source "approved"), and
- *  - when that (or a newer) SOW revision is client-signed (picked up by syncBaseline on the next
- *    read, source "signed" — the e-signature service is not coupled to this module).
+ *  - when that (or a newer) SOW revision is client-signed (source "signed": the e-signature flow
+ *    calls onRevisionSigned; syncBaseline also picks it up on the next read).
+ * Items, quantities and line totals come from the revision's frozen snapshot + stored pricing
+ * inputs (document_revisions.pricing_inputs), never from scope rows edited after the revision.
  * A signed baseline is locked: later SOW approvals don't replace it; only a newer client
- * signature does. Changes after that go through change orders.
+ * signature does. Changes after that go through change orders. Once a change order was issued or
+ * approved against the active baseline, neither does (see committedChangeOrderCount).
  */
 
 export type BaselineRow = typeof contractBaselines.$inferSelect;
@@ -42,45 +46,122 @@ async function activeBaseline(ctx: Pick<OrgContext, "orgId">, projectId: string)
   return row ?? null;
 }
 
-/** Builds the baseline (items + price snapshot) from a SOW revision and makes it the active baseline. */
-async function capture(ctx: OrgContext, projectId: string, doc: { id: string }, rev: RevRow, source: "approved" | "signed"): Promise<BaselineRow | null> {
-  const snapshot = rev.snapshot as DocumentSnapshot;
-  const refs = snapshotScopeRefs(snapshot);
-  const ids = [...refs.keys()];
-  const rows = ids.length
-    ? await db.select().from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), isNull(scopeItems.changeOrderId), inArray(scopeItems.id, ids)))
-    : [];
-  rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
-  const pc = await computeProjectPricing(ctx, projectId);
+/** Internal pricing inputs of one SOW revision item (stored on the revision, never shown to clients). */
+export interface RevisionPricingItem {
+  quantity: string | null;
+  unit: string | null;
+  pricingEnabled: boolean;
+  materialUnitCost: string | null;
+  laborUnitCost: string | null;
+  laborHours: string | null;
+  laborRate: string | null;
+  equipmentCost: string | null;
+  wastePct: string | null;
+  markupPct: string | null;
+  taxable: boolean;
+  lineTotal: string | null;
+}
+export interface RevisionPricingInputs {
+  version: 1;
+  settings: PricingSettings;
+  totals: { subtotal: string; discount: string; tax: string; total: string };
+  items: Record<string, RevisionPricingItem>;
+}
+
+/** Snapshot scope items in document order. */
+function snapshotScopeItems(s: DocumentSnapshot): SnapshotScopeItem[] {
+  const out: SnapshotScopeItem[] = [];
+  for (const sec of s.sections ?? []) for (const b of sec.blocks ?? []) if (b.type === "scope") for (const g of b.groups) out.push(...g.items);
+  return out;
+}
+
+/**
+ * Captured with every Scope of Work revision (documents.createDocument / regenerate): the unit
+ * costs, quantities and line totals of the revision's items at the moment the frozen snapshot was
+ * built, so a contract baseline taken from the revision later (approval, signature) reflects what
+ * the client saw — not scope rows edited since.
+ */
+export async function buildRevisionPricingInputs(ctx: OrgContext, projectId: string, snapshot: DocumentSnapshot, q: DbOrTx = db): Promise<RevisionPricingInputs> {
+  const ids = [...snapshotScopeRefs(snapshot).keys()];
+  const rows = ids.length ? await q.select().from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), isNull(scopeItems.changeOrderId), inArray(scopeItems.id, ids))) : [];
+  const pc = await computeProjectPricing(ctx, projectId, { tx: q });
   const priceable = rows.filter(isPriceable);
   const result = priceSignedDocument(priceable.map((i) => ({ ...itemToPricingLine(i), isCredit: false })), pc.settings);
   const lineById = new Map(result.lines.map((l) => [l.id, l.total]));
+  const items: Record<string, RevisionPricingItem> = {};
+  for (const i of rows)
+    items[i.id] = {
+      quantity: i.quantity, unit: i.unit, pricingEnabled: isPriceable(i), materialUnitCost: i.materialUnitCost, laborUnitCost: i.laborUnitCost, laborHours: i.laborHours,
+      laborRate: i.laborRate, equipmentCost: i.equipmentCost, wastePct: i.wastePct, markupPct: i.markupPct, taxable: i.taxable, lineTotal: lineById.get(i.id) ?? null,
+    };
+  return { version: 1, settings: pc.settings, totals: { subtotal: result.subtotal, discount: result.discount, tax: result.tax, total: result.total }, items };
+}
+
+/**
+ * Builds the baseline (items + price snapshot) from a SOW revision and makes it the active baseline.
+ * Items, quantities and line totals come from the revision's frozen snapshot; unit costs and settings
+ * from the revision's stored pricing inputs (live scope rows only for revisions created before
+ * pricing inputs were stored). Items deleted from the live scope since are still in the baseline.
+ */
+async function capture(ctx: OrgContext, projectId: string, doc: { id: string }, rev: RevRow, source: "approved" | "signed"): Promise<BaselineRow | null> {
+  const snapshot = rev.snapshot as DocumentSnapshot;
+  const snapItems = snapshotScopeItems(snapshot);
+  const ids = snapItems.map((i) => i.id);
+  const stored = rev.pricingInputs && typeof rev.pricingInputs === "object" ? (rev.pricingInputs as RevisionPricingInputs) : null;
+  const live = ids.length ? await db.select().from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), inArray(scopeItems.id, ids))) : [];
+  const liveById = new Map(live.map((r) => [r.id, r]));
+  const settings = stored?.settings ?? (await computeProjectPricing(ctx, projectId)).settings;
+  const pricingOf = (id: string): RevisionPricingItem | null => {
+    const p = stored?.items?.[id];
+    if (p) return p;
+    const r = liveById.get(id);
+    if (!r) return null;
+    return {
+      quantity: r.quantity, unit: r.unit, pricingEnabled: isPriceable(r), materialUnitCost: r.materialUnitCost, laborUnitCost: r.laborUnitCost, laborHours: r.laborHours,
+      laborRate: r.laborRate, equipmentCost: r.equipmentCost, wastePct: r.wastePct, markupPct: r.markupPct, taxable: r.taxable, lineTotal: null,
+    };
+  };
+  const items: BaselineItem[] = snapItems.map((si) => {
+    const p = pricingOf(si.id);
+    const r = liveById.get(si.id);
+    return {
+      id: si.id,
+      ref: si.ref,
+      proposedAction: si.proposedAction,
+      location: si.location,
+      areaId: r?.areaId ?? null,
+      trade: si.trade,
+      category: si.category,
+      // the quantity the client saw
+      quantity: si.quantity ?? null,
+      unit: si.unit ?? p?.unit ?? null,
+      pricingEnabled: !!p?.pricingEnabled && si.status !== "excluded",
+      materialUnitCost: p?.materialUnitCost ?? null,
+      laborUnitCost: p?.laborUnitCost ?? null,
+      laborHours: p?.laborHours ?? null,
+      laborRate: p?.laborRate ?? null,
+      equipmentCost: p?.equipmentCost ?? null,
+      wastePct: p?.wastePct ?? null,
+      markupPct: p?.markupPct ?? null,
+      taxable: p?.taxable ?? true,
+      lineTotal: si.lineTotal ?? p?.lineTotal ?? null,
+    };
+  });
+  // Line totals missing from the revision (legacy revisions): price the snapshot quantities.
+  const missing = items.filter((i) => i.pricingEnabled && i.lineTotal === null);
+  if (missing.length) {
+    const r = priceSignedDocument(missing.map((i) => ({ ...baselineLineInput(i.id, i, i.quantity, false) })), settings);
+    const t = new Map(r.lines.map((l) => [l.id, l.total]));
+    for (const i of missing) i.lineTotal = t.get(i.id) ?? null;
+  }
+  const computed = priceSignedDocument(items.filter((i) => i.pricingEnabled).map((i) => baselineLineInput(i.id, i, i.quantity, false)), settings);
   // The price the client saw wins when the revision carried a pricing block.
   const snapPricing = snapshot.sections?.flatMap((s) => s.blocks).find((b) => b.type === "pricing");
-  const totals = snapPricing && snapPricing.type === "pricing"
-    ? { subtotal: snapPricing.pricing.subtotal, discount: snapPricing.pricing.discount, tax: snapPricing.pricing.tax, total: snapPricing.pricing.total }
-    : { subtotal: result.subtotal, discount: result.discount, tax: result.tax, total: result.total };
-  const items: BaselineItem[] = rows.map((i) => ({
-    id: i.id,
-    ref: refs.get(i.id) ?? null,
-    proposedAction: i.proposedAction,
-    location: i.locationLabel,
-    areaId: i.areaId,
-    trade: i.trade,
-    category: i.category,
-    quantity: i.quantity,
-    unit: i.unit,
-    pricingEnabled: isPriceable(i),
-    materialUnitCost: i.materialUnitCost,
-    laborUnitCost: i.laborUnitCost,
-    laborHours: i.laborHours,
-    laborRate: i.laborRate,
-    equipmentCost: i.equipmentCost,
-    wastePct: i.wastePct,
-    markupPct: i.markupPct,
-    taxable: i.taxable,
-    lineTotal: lineById.get(i.id) ?? null,
-  }));
+  const totals =
+    snapPricing && snapPricing.type === "pricing"
+      ? { subtotal: snapPricing.pricing.subtotal, discount: snapPricing.pricing.discount, tax: snapPricing.pricing.tax, total: snapPricing.pricing.total }
+      : (stored?.totals ?? { subtotal: computed.subtotal, discount: computed.discount, tax: computed.tax, total: computed.total });
+  const pc = { settings, currency: snapPricing && snapPricing.type === "pricing" ? snapPricing.pricing.currency : (await computeProjectPricing(ctx, projectId)).currency };
   try {
     return await db.transaction(async (tx) => {
       await tx.select({ id: projects.id }).from(projects).where(inOrg(ctx, projects, eq(projects.id, projectId))).for("update");
@@ -106,9 +187,28 @@ async function capture(ctx: OrgContext, projectId: string, doc: { id: string }, 
   }
 }
 
+/** Change orders that were sent to / approved by the client (they were priced against the active baseline). */
+const COMMITTED_CO_STATUSES = ["issued", "acknowledged", "approved"];
+
+/**
+ * Number of change orders already issued / client-reviewed / approved against the project's
+ * contract. While there are any, the baseline is LOCKED: a later Scope of Work approval or signature
+ * never silently replaces it (that would re-price "original contract" under change orders that were
+ * computed as deltas against the old one). To re-baseline, void (or decline) those change orders
+ * first; the next SOW approval/signature then becomes the contract.
+ */
+export async function committedChangeOrderCount(ctx: Pick<OrgContext, "orgId">, projectId: string): Promise<number> {
+  const rows = await db
+    .select({ id: changeOrders.id })
+    .from(changeOrders)
+    .where(inOrg(ctx, changeOrders, eq(changeOrders.projectId, projectId), inArray(changeOrders.status, COMMITTED_CO_STATUSES)));
+  return rows.length;
+}
+
 /**
  * Called after a SOW revision is approved. Replaces the active baseline unless that one is
- * client-signed (locked). Never throws for non-SOW documents.
+ * client-signed, or change orders were already issued/approved against it (both lock it).
+ * Never throws for non-SOW documents.
  */
 export async function captureBaselineForRevision(ctx: OrgContext, revisionId: string): Promise<BaselineRow | null> {
   const rev = await owned(ctx, documentRevisions, revisionId, "Document revision");
@@ -117,7 +217,27 @@ export async function captureBaselineForRevision(ctx: OrgContext, revisionId: st
   const active = await activeBaseline(ctx, doc.projectId);
   if (active?.revisionId === rev.id) return active;
   if (active?.source === "signed") return active;
+  if (active) {
+    const n = await committedChangeOrderCount(ctx, doc.projectId);
+    if (n > 0) {
+      await audit(ctx, "contract.baseline_locked", { type: "contract_baseline", id: active.id }, {
+        projectId: doc.projectId, keptRevisionCode: active.revisionCode, ignoredRevisionId: rev.id, ignoredRevisionCode: rev.revisionCode, changeOrders: n,
+      });
+      return active;
+    }
+  }
   return capture(ctx, doc.projectId, doc, rev, "approved");
+}
+
+/**
+ * E-signature hook: call after a client signs a document revision. For a Scope of Work it records
+ * the signed contract right away (same rules as syncBaseline) instead of on the next read.
+ */
+export async function onRevisionSigned(ctx: OrgContext, revisionId: string): Promise<BaselineRow | null> {
+  const rev = await owned(ctx, documentRevisions, revisionId, "Document revision");
+  const doc = await owned(ctx, documents, rev.documentId, "Document");
+  if (doc.kind !== "scope_of_work") return null;
+  return syncBaseline(ctx, doc.projectId);
 }
 
 /**
@@ -145,8 +265,9 @@ export async function syncBaseline(ctx: OrgContext, projectId: string): Promise<
       await audit(ctx, "contract.baseline_signed", { type: "contract_baseline", id: active.id }, { projectId, revisionId: signed.rev.id, revisionCode: signed.rev.revisionCode });
       return u;
     }
-    if (!active || active.source !== "signed" || (active.signedAt && signed.rev.clientSignedAt && active.signedAt < signed.rev.clientSignedAt))
-      return capture(ctx, projectId, { id: signed.docId }, signed.rev, "signed");
+    const newer = !active || active.source !== "signed" || (active.signedAt && signed.rev.clientSignedAt && active.signedAt < signed.rev.clientSignedAt);
+    if (newer && active && (await committedChangeOrderCount(ctx, projectId)) > 0) return active; // locked by change orders
+    if (newer) return capture(ctx, projectId, { id: signed.docId }, signed.rev, "signed");
     return active;
   }
   if (active) return active;

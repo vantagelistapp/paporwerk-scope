@@ -566,6 +566,18 @@ async function reflectOnChangeOrder(r: Extract<SignResolution, { state: "ok" }>,
   }
 }
 
+/** A signed Scope of Work becomes the contract baseline at signing time (contract.onRevisionSigned). */
+async function reflectOnContract(r: Extract<SignResolution, { state: "ok" }>, ip: string | null) {
+  if (r.document.kind !== "scope_of_work" || !r.createdBy) return;
+  const sys: OrgContext = { orgId: r.org.id, userId: r.createdBy, role: "member", plan: r.org.plan, ip };
+  try {
+    const { onRevisionSigned } = await import("./contract");
+    await onRevisionSigned(sys, r.revision.id);
+  } catch (e) {
+    console.error("Contract baseline not updated after signature (synced on next read)", e);
+  }
+}
+
 /** Client signs. One-time and race-safe. */
 export async function signDocument(token: string, input: z.input<typeof SignInput>, meta: PublicMeta) {
   const d = SignInput.parse(input);
@@ -614,6 +626,7 @@ export async function signDocument(token: string, input: z.input<typeof SignInpu
     console.error("Signed PDF generation failed (will retry on download)", e);
   }
   await reflectOnChangeOrder(r, "acknowledged", meta.ip);
+  await reflectOnContract(r, meta.ip);
   return { id: signed.id, signedAt: signed.signedAt!, typedName: signed.typedName!, signedPdfSha256 };
 }
 

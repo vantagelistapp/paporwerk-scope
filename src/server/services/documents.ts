@@ -712,6 +712,13 @@ function defaultTitle(kind: DocumentKind, projectName: string, co?: { number: nu
   return `${DOCUMENT_KIND_META[kind].label} — ${projectName}`;
 }
 
+/** Scope of Work revisions keep their items' pricing inputs (the contract baseline is built from them). */
+async function sowPricingInputs(ctx: OrgContext, projectId: string, kind: DocumentKind, snapshot: DocumentSnapshot, tx: DbOrTx) {
+  if (kind !== "scope_of_work") return null;
+  const { buildRevisionPricingInputs } = await import("./contract");
+  return buildRevisionPricingInputs(ctx, projectId, snapshot, tx);
+}
+
 export async function createDocument(ctx: OrgContext, projectId: string, input: z.input<typeof CreateDocumentSchema>) {
   assertRole(ctx, "member");
   const d = CreateDocumentSchema.parse(input);
@@ -729,13 +736,14 @@ export async function createDocument(ctx: OrgContext, projectId: string, input: 
     const n = await nextCounter(tx, ctx.orgId, `doc:${prefix}`);
     const number = `${prefix}-${String(n).padStart(4, "0")}`;
     const snapshot = await buildSnapshot(ctx, projectId, d.kind, options, { number, revision: 1, title, generatedAt: new Date(), changeOrderId: co?.id }, tx);
+    const pricingInputs = await sowPricingInputs(ctx, projectId, d.kind, snapshot, tx);
     const [doc] = await tx
       .insert(documents)
       .values({ orgId: ctx.orgId, projectId, changeOrderId: co?.id ?? null, kind: d.kind, number, title, options, createdBy: ctx.userId })
       .returning();
     const [rev] = await tx
       .insert(documentRevisions)
-      .values({ orgId: ctx.orgId, documentId: doc.id, revision: 1, revisionCode: snapshot.revisionCode, snapshot, snapshotSha256: snapshotHash(snapshot), status: "draft", changeSummary: "Initial revision", createdBy: ctx.userId })
+      .values({ orgId: ctx.orgId, documentId: doc.id, revision: 1, revisionCode: snapshot.revisionCode, snapshot, snapshotSha256: snapshotHash(snapshot), pricingInputs, status: "draft", changeSummary: "Initial revision", createdBy: ctx.userId })
       .returning();
     await audit(ctx, "document.create", { type: "document", id: doc.id }, { projectId, kind: d.kind, number, revisionId: rev.id }, tx);
     return { doc, rev };
@@ -763,9 +771,10 @@ export async function regenerate(ctx: OrgContext, documentId: string, changeSumm
     const [last] = await tx.select({ revision: documentRevisions.revision }).from(documentRevisions).where(inOrg(ctx, documentRevisions, eq(documentRevisions.documentId, doc.id))).orderBy(desc(documentRevisions.revision)).limit(1);
     const revision = (last?.revision ?? 0) + 1;
     const snapshot = await buildSnapshot(ctx, doc.projectId, doc.kind as DocumentKind, (doc.options ?? {}) as DocumentOptionsInput, { number: doc.number, revision, title: doc.title, generatedAt: new Date(), changeOrderId: doc.changeOrderId }, tx);
+    const pricingInputs = await sowPricingInputs(ctx, doc.projectId, doc.kind as DocumentKind, snapshot, tx);
     const [r] = await tx
       .insert(documentRevisions)
-      .values({ orgId: ctx.orgId, documentId: doc.id, revision, revisionCode: snapshot.revisionCode, snapshot, snapshotSha256: snapshotHash(snapshot), status: "draft", changeSummary: summary, createdBy: ctx.userId })
+      .values({ orgId: ctx.orgId, documentId: doc.id, revision, revisionCode: snapshot.revisionCode, snapshot, snapshotSha256: snapshotHash(snapshot), pricingInputs, status: "draft", changeSummary: summary, createdBy: ctx.userId })
       .returning();
     await tx.update(documents).set({ updatedAt: new Date() }).where(inOrg(ctx, documents, eq(documents.id, doc.id)));
     await audit(ctx, "document.regenerate", { type: "document_revision", id: r.id }, { projectId: doc.projectId, documentId: doc.id, revision, changeSummary: summary }, tx);

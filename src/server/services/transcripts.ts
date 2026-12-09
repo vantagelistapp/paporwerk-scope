@@ -9,7 +9,7 @@ import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
 import { env } from "@/server/env";
 import { AppError, invalid } from "@/server/errors";
-import { metered } from "@/server/ai/metering";
+import { metered, paidAiAllowed } from "@/server/ai/metering";
 import { signedMediaUrl, storage } from "@/server/storage";
 import { OpenAITranscriptionProvider } from "@/server/ai/providers/openai-transcribe";
 import { processTranscript, type ProcessTranscriptResult } from "@/server/services/scope-extraction";
@@ -196,6 +196,14 @@ export async function transcribeRecording(
   const rec = await owned(ctx, recordings, recordingId, "Recording");
   const [existing] = await db.select().from(transcripts).where(inOrg(ctx, transcripts, eq(transcripts.recordingId, rec.id))).orderBy(desc(transcripts.createdAt)).limit(1);
   if (existing) return { status: "ok", transcript: existing };
+  if (provider.paid) {
+    // shared paid-AI gate (kill switch, org opt-in, caps); metered() re-checks it under a lock
+    const gate = await paidAiAllowed(ctx, { estimateMicros: provider.estimateCostMicros(rec.durationMs ? Math.ceil(rec.durationMs / 1000) : 0) });
+    if (!gate.allowed) {
+      await db.update(recordings).set({ status: "failed" }).where(inOrg(ctx, recordings, eq(recordings.id, rec.id)));
+      return { status: "failed", error: `${gate.reason ?? "Server transcription is not available."} Your recording is saved — type what you said instead.` };
+    }
+  }
 
   const setStatus = (status: string) => db.update(recordings).set({ status }).where(inOrg(ctx, recordings, eq(recordings.id, rec.id)));
   await setStatus("transcribing");

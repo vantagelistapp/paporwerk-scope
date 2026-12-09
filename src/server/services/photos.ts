@@ -9,10 +9,11 @@ import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
-import { invalid, notFound } from "@/server/errors";
+import { invalid, limitReached, notFound } from "@/server/errors";
 import { env } from "@/server/env";
 import { orgKey, signedMediaUrl, storage } from "@/server/storage";
-import { metered } from "@/server/ai/metering";
+import { metered, paidAiAllowed } from "@/server/ai/metering";
+import { assertItemEditable } from "@/server/services/estimates";
 import { PHOTO_PHASES } from "@/lib/contracts/domain";
 import type { AnnotationShape } from "@/lib/contracts/annotation";
 import type { VisionProvider } from "@/lib/contracts/ai";
@@ -404,6 +405,7 @@ async function sameProject(ctx: OrgContext, photoId: string, other: { projectId:
 export async function linkPhotoToScopeItem(ctx: OrgContext, photoId: string, scopeItemId: string): Promise<void> {
   assertRole(ctx, "member");
   const item = await owned(ctx, scopeItems, scopeItemId, "Scope item");
+  await assertItemEditable(ctx, item);
   const p = await sameProject(ctx, photoId, item);
   await db.insert(scopeItemPhotos).values({ orgId: ctx.orgId, photoId: p.id, scopeItemId: item.id }).onConflictDoNothing();
   await audit(ctx, "photo.link_scope_item", { type: "photo", id: p.id }, { projectId: p.projectId, scopeItemId });
@@ -411,6 +413,8 @@ export async function linkPhotoToScopeItem(ctx: OrgContext, photoId: string, sco
 export async function unlinkPhotoFromScopeItem(ctx: OrgContext, photoId: string, scopeItemId: string): Promise<void> {
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
+  const item = await ownedOrNull(ctx, scopeItems, scopeItemId, "Scope item");
+  if (item) await assertItemEditable(ctx, item);
   await db.delete(scopeItemPhotos).where(and(eq(scopeItemPhotos.orgId, ctx.orgId), eq(scopeItemPhotos.photoId, p.id), eq(scopeItemPhotos.scopeItemId, scopeItemId)));
   await audit(ctx, "photo.unlink_scope_item", { type: "photo", id: p.id }, { projectId: p.projectId, scopeItemId });
 }
@@ -505,6 +509,11 @@ export async function suggestPhotoDescription(ctx: OrgContext, photoId: string):
   const p = await owned(ctx, photos, photoId, "Photo");
   const provider = getVisionProvider();
   if (!provider) throw invalid("AI photo descriptions are not configured for this workspace.");
+  if (provider.paid) {
+    // shared paid-AI gate (kill switch, org opt-in, caps) before any image work; metered() re-checks it
+    const gate = await paidAiAllowed(ctx, { estimateMicros: provider.estimateCostMicros() });
+    if (!gate.allowed) throw limitReached(gate.reason ?? "AI photo descriptions are not available.");
+  }
   const area = p.areaId ? (await db.select({ name: areas.name }).from(areas).where(inOrg(ctx, areas, eq(areas.id, p.areaId))).limit(1))[0] : undefined;
   const display = await storage().get(p.displayKey);
   // Provider-friendly size (cost scales with pixels).

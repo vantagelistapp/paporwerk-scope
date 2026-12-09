@@ -64,8 +64,15 @@ export function makeSource(n: number, s: Omit<DraftSource, "id" | "safeText">, k
   return { ...s, id: `S${n}`, safeText: redactPii(s.text, knownContacts) };
 }
 
+/**
+ * Batch size in characters of notes. Sized so the estimated output for a full batch (incl. adaptive
+ * thinking, see estimateDraftOutputTokens) stays well under DRAFT_MAX_TOKENS: 12K chars ≈ 12K output
+ * tokens estimated vs a 32K cap, so big walkthroughs don't come back truncated (max_tokens).
+ */
+export const DRAFT_CHUNK_CHARS = 12_000;
+
 /** Splits sources into batches of at most `maxChars` text so a big walkthrough becomes several calls. */
-export function chunkSources(sources: DraftSource[], maxChars = 40_000): DraftSource[][] {
+export function chunkSources(sources: DraftSource[], maxChars = DRAFT_CHUNK_CHARS): DraftSource[][] {
   const out: DraftSource[][] = [];
   let cur: DraftSource[] = [];
   let size = 0;

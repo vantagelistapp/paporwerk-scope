@@ -1,6 +1,6 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, max, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, max, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import Decimal from "decimal.js";
 import { db } from "@/server/db";
@@ -11,7 +11,8 @@ import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { AppError, invalid, limitReached, notFound } from "@/server/errors";
 import { audit } from "@/server/audit";
 import { env } from "@/server/env";
-import { globalSpendThisMonth, metered, orgSpendCap, usageThisMonth } from "@/server/ai/metering";
+import { metered, orgSpendCap, paidAiAllowed, usageThisMonth } from "@/server/ai/metering";
+import { PaidCallError, rootCause } from "@/server/ai/paid-error";
 import { rulesProvider } from "@/server/ai/rules";
 import { rateLimit } from "@/server/auth/rate-limit";
 import { enqueue, registerJob, runPendingJobs } from "@/server/jobs";
@@ -20,7 +21,7 @@ import { confirmScopeItem, deleteScopeItem } from "@/server/services/scope-items
 import { getVisionProvider, suggestPhotoDescription } from "@/server/services/photos";
 import { configuredDraftingProvider, type DraftingProvider } from "@/server/ai/drafting/providers";
 import { chunkSources, makeSource, type DraftSource, type DraftSourceKind } from "@/server/ai/drafting/sources";
-import { dedupeCandidates, isHighConfidence, modelOutputToCandidates, rulesCandidates, type DraftCandidate } from "@/server/ai/drafting/assemble";
+import { corroborate, dedupeCandidates, isHighConfidence, modelOutputToCandidates, rulesCandidates, type DraftCandidate } from "@/server/ai/drafting/assemble";
 import { asFlags } from "@/lib/scope/review";
 import { planFor, type PlanId } from "@/lib/plans";
 import { ROLE_RANK, type Role } from "@/lib/contracts/domain";
@@ -45,6 +46,8 @@ import type { ReviewFlag, TraceRef } from "@/lib/contracts/trace";
  */
 
 export const DRAFT_JOB = "ai.draft";
+/** Same window as the job queue's reclaim of "running" jobs (src/server/jobs). */
+const STALE_RUN_MS = 10 * 60_000;
 const MAX_PHOTOS_TO_DESCRIBE = 10;
 
 export type DraftRun = typeof aiDraftRuns.$inferSelect;
@@ -101,19 +104,18 @@ export interface DraftingStatus {
 const nextMonth = () => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export async function getDraftingStatus(ctx: OrgContext): Promise<DraftingStatus> {
-  const e = env();
-  const [org] = await db.select({ on: organizations.aiDraftingEnabled }).from(organizations).where(eq(organizations.id, ctx.orgId));
   const { provider } = paidProvider();
-  const caps = await orgSpendCap(ctx);
-  const [used, globalSpent] = await Promise.all([usageThisMonth(ctx.orgId), globalSpendThisMonth()]);
-  const globalEnabled = e.AI_DRAFTING_ENABLED && caps.globalCap > 0;
+  // the same gate every paid call goes through (metered() re-checks it under a lock)
+  const gate = await paidAiAllowed(ctx);
+  const [org] = await db.select({ on: organizations.aiDraftingEnabled }).from(organizations).where(eq(organizations.id, ctx.orgId));
+  const globalEnabled = gate.block !== "installation_off";
   const orgEnabled = !!org?.on;
-  const capReached = used.micros >= caps.orgCap || globalSpent >= caps.globalCap;
-  const base = { globalEnabled, orgEnabled, providerConfigured: !!provider, providerId: provider?.id ?? null, capMicros: caps.orgCap, planCapMicros: caps.planCap, globalCapMicros: caps.globalCap, spentMicros: used.micros, capReached };
+  const capReached = gate.spentMicros >= gate.orgCap || gate.globalSpentMicros >= gate.globalCap;
+  const base = { globalEnabled, orgEnabled, providerConfigured: !!provider, providerId: provider?.id ?? null, capMicros: gate.orgCap, planCapMicros: gate.planCap, globalCapMicros: gate.globalCap, spentMicros: gate.spentMicros, capReached };
   if (!globalEnabled || !provider) return { ...base, mode: "rules", notice: "Using built-in drafting (AI off)." };
-  if (!orgEnabled) return { ...base, mode: "rules", notice: "Using built-in drafting (AI off). An owner or admin can turn on AI drafting in Settings." };
-  if (caps.orgCap <= 0) return { ...base, mode: "rules", notice: "Using built-in drafting: your plan has no AI spending allowance." };
-  if (capReached) return { ...base, mode: "rules", notice: `AI drafting monthly cap reached — using built-in drafting until ${nextMonth()}.` };
+  if (gate.block === "org_off") return { ...base, mode: "rules", notice: "Using built-in drafting (AI off). An owner or admin can turn on AI drafting in Settings." };
+  if (gate.block === "no_allowance") return { ...base, mode: "rules", notice: "Using built-in drafting: your plan has no AI spending allowance." };
+  if (gate.block === "cap_reached") return { ...base, mode: "rules", notice: `AI drafting monthly cap reached — using built-in drafting until ${nextMonth()}.` };
   return { ...base, mode: "ai", notice: `AI drafting is on (${provider.id.replace(/^\w+:/, "")}). Every suggestion needs your approval.` };
 }
 
@@ -214,12 +216,14 @@ export async function startDraft(ctx: OrgContext, projectId: string, input: Draf
   const d = DraftScopeInput.parse(input);
   const walkthroughId = d.walkthroughId ?? null;
   await projectAndWalkthrough(ctx, projectId, walkthroughId);
-  // one active run per project (a double tap returns the run already in progress)
-  const [active] = await db
-    .select()
-    .from(aiDraftRuns)
-    .where(inOrg(ctx, aiDraftRuns, eq(aiDraftRuns.projectId, projectId), inArray(aiDraftRuns.status, ["queued", "running"]), gte(aiDraftRuns.createdAt, new Date(Date.now() - 10 * 60_000))))
-    .limit(1);
+  // One active run per project (a double tap returns the run already in progress; the partial
+  // unique index ai_draft_runs_active_uq enforces it under races). A run stuck for longer than the
+  // job queue's reclaim window is failed first — it is never re-executed (no repeat paid calls).
+  await db
+    .update(aiDraftRuns)
+    .set({ status: "failed", error: "Drafting was interrupted. Nothing was charged twice — start a new draft.", finishedAt: new Date() })
+    .where(inOrg(ctx, aiDraftRuns, eq(aiDraftRuns.projectId, projectId), inArray(aiDraftRuns.status, ["queued", "running"]), lt(aiDraftRuns.createdAt, new Date(Date.now() - STALE_RUN_MS))));
+  const active = await activeRun(ctx, projectId);
   if (active) return active;
   const limit = rateOverride ?? env().AI_DRAFT_RATE_LIMIT_PER_HOUR;
   if (!(await rateLimit(`ai-draft:${ctx.orgId}`, limit, 3600_000))) throw limitReached(`Drafting is limited to ${limit} runs per hour for your organization. Try again later.`);
@@ -227,16 +231,37 @@ export async function startDraft(ctx: OrgContext, projectId: string, input: Draf
   if (!Object.values(preview.counts).some((n) => n > 0) && !preview.photosToDescribe) {
     throw invalid("Nothing to draft from yet. Add a voice note, a typed note, project notes or a photo caption first.");
   }
-  const [run] = await db
-    .insert(aiDraftRuns)
-    .values({
-      orgId: ctx.orgId, projectId, walkthroughId, status: "queued", requestedMode: preview.status.mode, includePhotos: d.includePhotos,
-      estimateMicros: preview.estimateMicros, progress: { step: 0, total: 4, label: "Queued" } satisfies DraftProgress, createdBy: ctx.userId,
-    })
-    .returning();
+  let run: DraftRun;
+  try {
+    [run] = await db
+      .insert(aiDraftRuns)
+      .values({
+        orgId: ctx.orgId, projectId, walkthroughId, status: "queued", requestedMode: preview.status.mode, includePhotos: d.includePhotos,
+        estimateMicros: preview.estimateMicros, progress: { step: 0, total: 4, label: "Queued" } satisfies DraftProgress, createdBy: ctx.userId,
+      })
+      .returning();
+  } catch (e) {
+    // lost a double-tap race against another start: return the winner's run
+    const winner = isUniqueViolation(e) ? await activeRun(ctx, projectId) : null;
+    if (winner) return winner;
+    throw e;
+  }
   await enqueue(DRAFT_JOB, { runId: run.id }, ctx.orgId);
   await audit(ctx, "ai_draft.start", { type: "ai_draft_run", id: run.id }, { projectId, walkthroughId, mode: preview.status.mode, estimateMicros: preview.estimateMicros, sources: preview.counts });
   return run;
+}
+
+async function activeRun(ctx: OrgContext, projectId: string): Promise<DraftRun | null> {
+  const [r] = await db.select().from(aiDraftRuns).where(inOrg(ctx, aiDraftRuns, eq(aiDraftRuns.projectId, projectId), inArray(aiDraftRuns.status, ["queued", "running"]))).limit(1);
+  return r ?? null;
+}
+
+function isUniqueViolation(e: unknown): boolean {
+  for (let cur: unknown = e, i = 0; cur && i < 4; i++) {
+    if (typeof cur === "object" && (cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 /** Drains queued jobs now (called via after() and by the status poll so a run never waits on a worker). */
@@ -274,15 +299,32 @@ function traceKeys(trace: unknown): { key: string; quote: string | undefined; st
 
 /** Job handler. Never throws for drafting failures (the run row records them); never retries paid calls. */
 export async function executeDraftRun(runId: string): Promise<void> {
-  const [run] = await db.select().from(aiDraftRuns).where(eq(aiDraftRuns.id, runId));
-  if (!run || run.status === "done" || run.status === "failed") return;
+  // Atomic claim: only a "queued" run is executed, exactly once. A job the queue reclaims after a
+  // crash / timeout finds its run already "running": that run is failed, never re-executed (a
+  // re-run would repeat paid calls).
+  const [run] = await db
+    .update(aiDraftRuns)
+    .set({ status: "running", startedAt: new Date(), progress: { step: 1, total: 4, label: "Gathering notes and photos" } satisfies DraftProgress })
+    .where(and(eq(aiDraftRuns.id, runId), eq(aiDraftRuns.status, "queued")))
+    .returning();
+  if (!run) {
+    const [cur] = await db
+      .update(aiDraftRuns)
+      .set({ status: "failed", error: "Drafting was interrupted before it finished. Start a new draft — it won't be re-run automatically.", finishedAt: new Date() })
+      .where(and(eq(aiDraftRuns.id, runId), eq(aiDraftRuns.status, "running")))
+      .returning();
+    if (cur) {
+      const c = await contextForRun(cur);
+      if (c) await audit(c, "ai_draft.fail", { type: "ai_draft_run", id: cur.id }, { projectId: cur.projectId, error: "interrupted (reclaimed job not re-executed)" });
+    }
+    return;
+  }
   const ctx = await contextForRun(run);
   const fail = async (message: string) => {
-    await db.update(aiDraftRuns).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(aiDraftRuns.id, run.id));
+    await db.update(aiDraftRuns).set({ status: "failed", error: message, finishedAt: new Date() }).where(and(eq(aiDraftRuns.id, run.id), eq(aiDraftRuns.status, "running")));
     if (ctx) await audit(ctx, "ai_draft.fail", { type: "ai_draft_run", id: run.id }, { projectId: run.projectId, error: message });
   };
   if (!ctx || ROLE_RANK[ctx.role] < ROLE_RANK.member) return fail("The person who started this draft no longer has edit access.");
-  await db.update(aiDraftRuns).set({ status: "running", startedAt: new Date(), progress: { step: 1, total: 4, label: "Gathering notes and photos" } }).where(eq(aiDraftRuns.id, run.id));
   try {
     let g = await gatherSources(ctx, run.projectId, run.walkthroughId);
     const status = await getDraftingStatus(ctx);
@@ -299,6 +341,7 @@ export async function executeDraftRun(runId: string): Promise<void> {
           await suggestPhotoDescription(ctx, ids[i]);
           costMicros += vision.estimateCostMicros();
         } catch (e) {
+          if (e instanceof PaidCallError) costMicros += e.costMicros;
           fallbackReason ??= e instanceof AppError && e.code === "limit" ? e.message : "Some photos could not be described.";
           if (e instanceof AppError && e.code === "limit") break;
         }
@@ -329,17 +372,20 @@ export async function executeDraftRun(runId: string): Promise<void> {
           );
           costMicros += reply.costMicros ?? p.estimateCostMicros(input);
           const out = modelOutputToCandidates(chunk, reply.output, p.id);
-          candidates.push(...out.candidates);
+          // one-tap "accept high confidence" only for model items the rules engine found independently
+          candidates.push(...corroborate(out.candidates, rulesCandidates(chunk, g.knownLocations).candidates));
           dropped += out.report.droppedItems.length;
           clarifications.push(...out.report.clarifications.map((c) => c.question));
           engines.add(p.id);
           continue;
         } catch (e) {
+          if (e instanceof PaidCallError) costMicros += e.costMicros; // billed even though it failed
           if (e instanceof AppError && e.code === "limit") {
             fallbackReason = "AI spending cap reached during this run — the rest was drafted with the built-in engine.";
             provider = null; // stop paid calls for the remaining batches
           } else {
-            const msg = e instanceof z.ZodError ? "AI reply failed schema validation" : e instanceof Error ? e.message : String(e);
+            const cause = rootCause(e);
+            const msg = cause instanceof z.ZodError ? "AI reply failed schema validation" : e instanceof Error ? e.message : String(e);
             fallbackReason = `AI drafting failed (${msg.slice(0, 160)}) — used the built-in engine instead.`;
             console.error("ai draft provider failed", e);
           }
@@ -365,7 +411,7 @@ export async function executeDraftRun(runId: string): Promise<void> {
     await db
       .update(aiDraftRuns)
       .set({ status: "done", engine, fallbackReason, costMicros, summary, progress: { step: 4, total: 4, label: "Done" }, finishedAt: new Date() })
-      .where(eq(aiDraftRuns.id, run.id));
+      .where(and(eq(aiDraftRuns.id, run.id), eq(aiDraftRuns.status, "running")));
     await audit(ctx, "ai_draft.complete", { type: "ai_draft_run", id: run.id }, { projectId: run.projectId, engine, fallbackReason, costMicros, ...summary, clarifications: summary.clarifications.length });
   } catch (e) {
     const msg = e instanceof AppError ? e.message : "Drafting failed. Your notes are unchanged — try again.";
@@ -398,18 +444,31 @@ async function persistCandidates(ctx: OrgContext, run: DraftRun, sources: DraftS
       ? await tx.select().from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), isNull(scopeItems.changeOrderId), inArray(scopeItems.origin, ["rules", "ai"]), or(...conds)))
       : [];
     const kept = prior.filter((p) => p.userConfirmedAt || p.updatedBy);
-    const replaced = prior.filter((p) => !p.userConfirmedAt && !p.updatedBy);
+    // Earlier unaccepted SUGGESTIONS (already hidden from documents) are replaced outright.
+    const replaced = prior.filter((p) => !p.userConfirmedAt && !p.updatedBy && p.draftRunId);
+    // Untouched items from per-capture processing are in documents today: they stay until the user
+    // accepts a suggestion that replaces them (scope_items.draft_replaces → confirmScopeItem).
+    const captured = prior.filter((p) => !p.userConfirmedAt && !p.updatedBy && !p.draftRunId);
+    const capturedRefs = captured.map((p) => ({ id: p.id, action: p.proposedAction.trim().toLowerCase(), refs: traceKeys(p.trace) }));
     if (replaced.length) {
       const ids = replaced.map((p) => p.id);
       await tx.delete(measurements).where(inOrg(ctx, measurements, inArray(measurements.scopeItemId, ids), eq(measurements.source, "spoken")));
       await tx.delete(scopeItems).where(inOrg(ctx, scopeItems, inArray(scopeItems.id, ids)));
     }
     const keptRefs = kept.flatMap((k) => traceKeys(k.trace));
-    const covered = (c: DraftCandidate) => {
+    const overlaps = (c: DraftCandidate) => {
       const key = sourceKey(c.source);
       const quote = c.source.text.slice(c.item.span.start, c.item.span.end);
-      return keptRefs.some((r) => r.key === key && (r.quote === quote || (r.start !== undefined && r.end !== undefined && r.start < c.item.span.end && c.item.span.start < r.end)));
+      return (r: ReturnType<typeof traceKeys>[number]) => r.key === key && (r.quote === quote || (r.start !== undefined && r.end !== undefined && r.start < c.item.span.end && c.item.span.start < r.end));
     };
+    const covered = (c: DraftCandidate) => keptRefs.some(overlaps(c));
+    /** Same evidence, same wording as an existing captured item: nothing new to suggest. */
+    const duplicateOfCaptured = (c: DraftCandidate) => {
+      const quote = c.source.text.slice(c.item.span.start, c.item.span.end);
+      const action = c.item.proposedAction.trim().toLowerCase();
+      return capturedRefs.some((p) => p.action === action && p.refs.some((r) => r.key === sourceKey(c.source) && r.quote === quote));
+    };
+    let unchanged = 0;
 
     const [{ m }] = await tx.select({ m: max(scopeItems.sortOrder) }).from(scopeItems).where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId)));
     let order = (m ?? -1) + 1;
@@ -418,6 +477,11 @@ async function persistCandidates(ctx: OrgContext, run: DraftRun, sources: DraftS
     let fieldChecks = 0;
     for (const c of cands) {
       if (covered(c)) continue;
+      if (duplicateOfCaptured(c)) {
+        unchanged++;
+        continue;
+      }
+      const replaces = capturedRefs.filter((p) => p.refs.some(overlaps(c))).map((p) => p.id);
       const it = c.item;
       const s = c.source;
       // stored quote = the user's ORIGINAL words (masking preserves offsets)
@@ -438,7 +502,7 @@ async function persistCandidates(ctx: OrgContext, run: DraftRun, sources: DraftS
           requestedWork: quote, proposedAction: it.proposedAction, quantity: it.quantity?.value ?? null, unit: it.quantity?.unit ?? null,
           quantityStatus: it.quantity ? it.quantity.status : "missing", quantityNote: it.quantity?.spokenText ?? null, priority: it.priority, status: "draft",
           sequence: order, sortOrder: order, origin, needsReview: true, reviewFlags: flags, trace, draftRunId: run.id,
-          draftConfidence: new Decimal(Math.max(0, Math.min(1, c.confidence))).toDecimalPlaces(3).toString(), createdBy: ctx.userId,
+          draftConfidence: new Decimal(Math.max(0, Math.min(1, c.confidence))).toDecimalPlaces(3).toString(), draftReplaces: replaces.length ? replaces : null, createdBy: ctx.userId,
         })
         .returning({ id: scopeItems.id });
       order++;
@@ -463,7 +527,7 @@ async function persistCandidates(ctx: OrgContext, run: DraftRun, sources: DraftS
       }
     }
     await touchProject(ctx, projectId);
-    return { items, high, fieldChecks, kept: kept.length, replaced: replaced.length };
+    return { items, high, fieldChecks, kept: kept.length, replaced: replaced.length, unchanged };
   });
 }
 

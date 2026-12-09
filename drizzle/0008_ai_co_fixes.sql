@@ -1,0 +1,4 @@
+ALTER TABLE "document_revisions" ADD COLUMN "pricing_inputs" jsonb;--> statement-breakpoint
+ALTER TABLE "scope_items" ADD COLUMN "draft_replaces" jsonb;--> statement-breakpoint
+UPDATE "ai_draft_runs" r SET "status" = 'failed', "error" = 'Superseded by another run of this project.', "finished_at" = now() WHERE r."status" IN ('queued', 'running') AND EXISTS (SELECT 1 FROM "ai_draft_runs" o WHERE o."project_id" = r."project_id" AND o."status" IN ('queued', 'running') AND (o."created_at", o."id") > (r."created_at", r."id"));--> statement-breakpoint
+CREATE UNIQUE INDEX "ai_draft_runs_active_uq" ON "ai_draft_runs" USING btree ("project_id") WHERE status in ('queued', 'running');

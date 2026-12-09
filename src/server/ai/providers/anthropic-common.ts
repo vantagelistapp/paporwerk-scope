@@ -9,9 +9,11 @@
  *    params (temperature/top_p/top_k) are rejected on 2026-10-21, so none are sent.
  *  - Structured outputs: output_config.format = { type: "json_schema", schema } (no min/max/length
  *    constraints; every object needs additionalProperties:false). We still zod-validate the reply.
- *  - stop_reason "refusal" / "max_tokens" mean the JSON may be missing or truncated.
+ *  - stop_reason "refusal" / "max_tokens" mean the JSON may be missing or truncated. Both are
+ *    billed: they throw PaidCallError carrying the cost so metered() records it.
  */
 import { z } from "zod";
+import { PaidCallError } from "@/server/ai/paid-error";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 export const ANTHROPIC_VERSION = "2026-10-21";
@@ -46,8 +48,8 @@ export function tokenCostMicros(model: string, inputTokens: number, outputTokens
   return Math.ceil(inputTokens * pin + outputTokens * pout);
 }
 
-/** Rough token estimate for English text (~3.5 chars/token). */
-export const estimateTokens = (chars: number) => Math.ceil(chars / 3.5);
+/** Conservative token estimate for English text (~3 chars/token; real text averages ~3.5-4). */
+export const estimateTokens = (chars: number) => Math.ceil(chars / 3);
 
 /** Visual tokens for an image after Anthropic's resize: ceil(w/28)*ceil(h/28); we downscale to ≤1568px first. */
 export function imageTokens(width = 1568, height = 1176): number {
@@ -101,6 +103,8 @@ export interface AnthropicCall {
   jsonSchema?: Record<string, unknown>;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** Cost recorded when a billed (200) reply can't even be read. */
+  estimateMicros?: number;
 }
 
 export interface AnthropicReply {
@@ -123,6 +127,14 @@ export function anthropicRequestBody(c: AnthropicCall) {
   };
 }
 
+/** Actual cost of a reply from its usage block (cache writes billed at 1.25x input, reads at 0.1x). */
+export function usageCostMicros(model: string, u: AnthropicUsage): number {
+  const [pin, pout] = anthropicPrices(model);
+  return Math.ceil(
+    (u.input_tokens ?? 0) * pin + (u.cache_creation_input_tokens ?? 0) * pin * 1.25 + (u.cache_read_input_tokens ?? 0) * pin * 0.1 + (u.output_tokens ?? 0) * pout,
+  );
+}
+
 export async function callAnthropic(c: AnthropicCall): Promise<AnthropicReply> {
   if (!c.apiKey) throw new Error("ANTHROPIC_API_KEY is not configured");
   const res = await (c.fetchImpl ?? fetch)(ANTHROPIC_MESSAGES_URL, {
@@ -141,15 +153,19 @@ export async function callAnthropic(c: AnthropicCall): Promise<AnthropicReply> {
     }
     throw new Error(`Anthropic request failed (${res.status}${detail ? ` ${detail}` : ""})`);
   }
-  const body = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[]; usage?: AnthropicUsage };
-  if (body.stop_reason === "refusal") throw new Error("Anthropic declined the request");
-  if (body.stop_reason === "max_tokens") throw new Error("Anthropic output was truncated (max_tokens)");
-  const text = (body.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+  // A 200 reply is billed: work out the cost BEFORE any check that can fail, so a truncated or
+  // refused reply is still recorded at its real cost (PaidCallError) and counts against the caps.
+  let body: { stop_reason?: string; content?: { type: string; text?: string }[]; usage?: AnthropicUsage };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch (e) {
+    throw new PaidCallError("Anthropic reply could not be read", c.estimateMicros ?? 0, { cause: e });
+  }
   const u = body.usage ?? {};
-  const [pin, pout] = anthropicPrices(c.model);
-  const costMicros = Math.ceil(
-    (u.input_tokens ?? 0) * pin + (u.cache_creation_input_tokens ?? 0) * pin * 1.25 + (u.cache_read_input_tokens ?? 0) * pin * 0.1 + (u.output_tokens ?? 0) * pout,
-  );
+  const costMicros = usageCostMicros(c.model, u);
+  if (body.stop_reason === "refusal") throw new PaidCallError("Anthropic declined the request", costMicros);
+  if (body.stop_reason === "max_tokens") throw new PaidCallError("Anthropic output was truncated (max_tokens)", costMicros);
+  const text = (body.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
   return { text, usage: u, costMicros };
 }
 

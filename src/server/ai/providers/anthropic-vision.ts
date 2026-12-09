@@ -1,6 +1,7 @@
 import "server-only";
 import type { PhotoDescriptionResult, VisionProvider } from "@/lib/contracts/ai";
 import { env } from "@/server/env";
+import { afterBilling } from "@/server/ai/paid-error";
 import { callAnthropic, estimateTokens, imageTokens, toStrictJsonSchema, tokenCostMicros } from "./anthropic-common";
 import { VisionResultSchema, parseVisionJson, visionSystemPrompt, visionUserText } from "./vision-common";
 
@@ -28,13 +29,14 @@ export class AnthropicVisionProvider implements VisionProvider {
   async describe(image: Buffer, mimeType: string, context?: { location?: string; trade?: string }): Promise<PhotoDescriptionResult> {
     const reply = await callAnthropic({
       apiKey: this.apiKey, model: this.model, system: visionSystemPrompt(), maxTokens: MAX_TOKENS, effort: "low",
-      jsonSchema: toStrictJsonSchema(VisionResultSchema), timeoutMs: 60_000, fetchImpl: this.fetchImpl,
+      jsonSchema: toStrictJsonSchema(VisionResultSchema), timeoutMs: 60_000, fetchImpl: this.fetchImpl, estimateMicros: this.estimateCostMicros(),
       content: [
         { type: "image", source: { type: "base64", media_type: mimeType, data: image.toString("base64") } },
         { type: "text", text: visionUserText(context) },
       ],
     });
-    return parseVisionJson(reply.text);
+    // billed: a parse failure still costs reply.costMicros (PaidCallError → metered records it)
+    return afterBilling(reply.costMicros, () => parseVisionJson(reply.text));
   }
 }
 
