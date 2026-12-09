@@ -2,16 +2,18 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/session";
+import { asCapture } from "@/server/context";
 import { toResult, type ActionResult } from "@/server/action";
 import {
   completeWalkthrough, createArea, deleteArea, renameArea, reorderAreas, startWalkthrough, updateProject,
 } from "@/server/services/projects";
 import { updateProjectNotes } from "@/server/services/project-notes";
+import { setProjectCrew } from "@/server/services/project-crew";
 
 const refresh = (projectId: string) => revalidatePath(`/app/projects/${projectId}`, "layout");
 
 export async function addAreaAction(projectId: string, name: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => { await createArea(ctx, projectId, { name }); });
   if (r.ok) refresh(projectId);
   return r;
@@ -39,7 +41,7 @@ export async function reorderAreasAction(projectId: string, orderedIds: string[]
 }
 
 export async function startWalkthroughAction(projectId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(() => startWalkthrough(ctx, projectId, {}));
   if (!r.ok) return r;
   refresh(projectId);
@@ -47,7 +49,7 @@ export async function startWalkthroughAction(projectId: string): Promise<ActionR
 }
 
 export async function completeWalkthroughAction(projectId: string, walkthroughId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => { await completeWalkthrough(ctx, walkthroughId); });
   if (r.ok) refresh(projectId);
   return r;
@@ -76,9 +78,20 @@ export async function updateProjectAction(projectId: string, _prev: unknown, fd:
 
 /** Autosave for the project Notes tab. No revalidation: the textarea owns its state while editing. */
 export async function saveProjectNotesAction(projectId: string, notes: string): Promise<ActionResult<{ savedAt: string }>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx(), "notes.edit");
   return toResult(async () => {
     const r = await updateProjectNotes(ctx, projectId, notes);
     return { savedAt: r.updatedAt.toISOString() };
   });
+}
+
+/** Assign crew: replaces the project's crew with the selected team members. */
+export async function setProjectCrewAction(projectId: string, userIds: string[]): Promise<ActionResult<void>> {
+  const ctx = await requireCtx();
+  const r = await toResult(async () => { await setProjectCrew(ctx, projectId, userIds); });
+  if (r.ok) {
+    refresh(projectId);
+    revalidatePath("/app/projects");
+  }
+  return r;
 }

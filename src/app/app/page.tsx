@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, Bell, Building2, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, UsersRound, X } from "lucide-react";
 import { Card, CardBody, CardHeader, LinkButton } from "@/components/ui";
 import { requireSession } from "@/server/auth/session";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
 import { homeStats, latestCoverPhoto, listProjects, reviewQueue } from "@/server/services/projects";
 import { photoUrls } from "@/server/services/photos";
 import { brandingGaps } from "@/server/services/organization";
@@ -32,7 +32,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   ]);
   const plan = planFor(ctx.plan);
   const gaps = brandingGaps(org);
-  const showOnboarding = welcome || gaps.length > 0;
+  const office = can(ctx, "org.view"); // false for field techs: no reports, clients, company or plan rows
+  const showOnboarding = office && (welcome || gaps.length > 0);
   const first = s.user.name.trim().split(/\s+/)[0] || "there";
   const coverUrl = cover ? photoUrls(cover.photo).display : null;
   const editable = canEdit(ctx);
@@ -76,6 +77,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 <span className="flex-1 text-[18px] font-semibold">New Site Walk</span>
                 <ChevronRight className="size-6" />
               </Link>
+            ) : can(ctx, "capture") ? (
+              <Link href="/app/capture" className="flex h-14 w-full items-center gap-3 rounded-xl bg-brand bg-cta px-4 text-brand-fg shadow-glow transition hover:brightness-110 active:scale-[0.99]">
+                <Camera className="size-6" strokeWidth={2.2} />
+                <span className="flex-1 text-[18px] font-semibold">Capture on site</span>
+                <ChevronRight className="size-6" />
+              </Link>
             ) : (
               <p className="rounded-xl border border-border bg-surface/90 px-4 py-3 text-sm text-muted">You have view-only access. Ask an admin for member access to start site walks.</p>
             )}
@@ -89,8 +96,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           ) : (
             <HomeRow href="/app/projects" icon={<ListChecks />} label="Scope Items" meta={plural(stats.scopeItems, "item")} />
           )}
-          <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />
-          <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />
+          {office && <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />}
+          {office && <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />}
           <SyncRow />
         </nav>
       </div>
@@ -162,12 +169,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </Card>
         )}
 
-        <Card>
+        {office && <Card>
           <CardHeader title="Processing this month" action={<Link href="/app/more/plan" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">Plan</Link>} />
           <CardBody>
             <UsageMeter used={usage.ops} limit={plan.aiOpsMonthly} planName={plan.name} />
           </CardBody>
-        </Card>
+        </Card>}
 
         <Link href="/app/activity" className="hidden min-h-11 items-center gap-2 text-sm font-medium text-muted hover:text-text lg:inline-flex">
           <Bell className="size-4" /> Recent activity across projects

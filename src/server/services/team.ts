@@ -1,15 +1,19 @@
 import "server-only";
-import { and, asc, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
-import { memberships, sessions, users } from "@/server/db/schema";
+import { invitations, memberships, organizations, projectMembers, sessions, users } from "@/server/db/schema";
+import type { DbOrTx } from "@/server/db";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { audit } from "@/server/audit";
 import { AppError, forbidden, invalid, limitReached } from "@/server/errors";
+import { hashPassword, randomToken, sha256 } from "@/server/auth/crypto";
+import { effectivePlanFor } from "@/server/billing";
+import { env } from "@/server/env";
 import { inOrg, owned } from "@/server/tenancy";
 import { planFor } from "@/lib/plans";
-import { ROLES, ROLE_RANK, type Role } from "@/lib/contracts/domain";
+import { ROLES, ROLE_RANK, isRole, type Role } from "@/lib/contracts/domain";
 
 /**
  * Team management. Rules:
@@ -17,7 +21,8 @@ import { ROLES, ROLE_RANK, type Role } from "@/lib/contracts/domain";
  *  - Only owners can grant/revoke the owner role or modify another owner.
  *  - An organization always keeps at least one owner.
  *  - Member count never exceeds plan.members.
- *  - Only existing registered users can be added (no invitation emails yet).
+ *  - Existing users can be added directly; anyone else gets an invite link (see Invitations below).
+ *  - Removing someone deletes their project assignments and ends their sessions in this org.
  */
 export async function listMembers(ctx: OrgContext) {
   return db
@@ -25,7 +30,7 @@ export async function listMembers(ctx: OrgContext) {
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(inOrg(ctx, memberships))
-    .orderBy(sql`case ${memberships.role} when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end`, asc(users.name));
+    .orderBy(sql`case ${memberships.role} when 'owner' then 0 when 'admin' then 1 when 'member' then 2 when 'field_tech' then 3 else 4 end`, asc(users.name));
 }
 
 export function canManageTeam(ctx: OrgContext) {
@@ -59,7 +64,7 @@ export async function addMember(ctx: OrgContext, input: { email: string; role: s
     // Lock this org's membership rows so concurrent adds can't exceed the plan's seat limit.
     const current = await tx.execute<{ user_id: string }>(sql`select user_id from memberships where org_id = ${ctx.orgId} for update`);
     if (current.rows.some((r) => r.user_id === u.id)) throw new AppError("conflict", "That person is already on your team");
-    if (current.rows.length >= plan.members) throw limitReached(`The ${plan.name} plan includes ${plan.members} team member${plan.members === 1 ? "" : "s"}.`);
+    if (current.rows.length + (await pendingInviteCount(ctx.orgId, tx)) >= plan.members) throw seatLimit(plan.name, plan.members);
     const [m] = await tx.insert(memberships).values({ orgId: ctx.orgId, userId: u.id, role }).returning();
     await audit(ctx, "team.add", { type: "membership", id: m.id }, { userId: u.id, role }, tx);
     return m;
@@ -95,6 +100,7 @@ export async function removeMember(ctx: OrgContext, membershipId: string) {
       if (owners.rows.length <= 1) throw invalid("You can't remove the last owner of the organization.");
     }
     await tx.delete(memberships).where(and(eq(memberships.id, m.id), eq(memberships.orgId, ctx.orgId)));
+    await tx.delete(projectMembers).where(and(eq(projectMembers.userId, m.userId), eq(projectMembers.orgId, ctx.orgId)));
     // End their sessions in this organization immediately.
     await tx.delete(sessions).where(and(eq(sessions.userId, m.userId), eq(sessions.orgId, ctx.orgId)));
     await audit(ctx, "team.remove", { type: "membership", id: m.id }, { userId: m.userId, role: m.role }, tx);
@@ -103,6 +109,168 @@ export async function removeMember(ctx: OrgContext, membershipId: string) {
 
 export async function teamOverview(ctx: OrgContext) {
   const plan = planFor(ctx.plan);
-  const [members, owners] = await Promise.all([listMembers(ctx), ownerCount(ctx)]);
-  return { members, owners, limit: plan.members, canManage: canManageTeam(ctx), planName: plan.name };
+  const [members, owners, invites] = await Promise.all([listMembers(ctx), ownerCount(ctx), canManageTeam(ctx) ? listInvitations(ctx) : Promise.resolve([])]);
+  return { members, owners, invites, limit: plan.members, canManage: canManageTeam(ctx), planName: plan.name };
+}
+
+/* ───────────────────────────── Invitations ───────────────────────────── */
+
+export const INVITE_TTL_DAYS = 7;
+const seatLimit = (planName: string, n: number) =>
+  limitReached(`The ${planName} plan includes ${n} team member${n === 1 ? "" : "s"}. Pending invitations hold a seat until they're accepted, revoked or expire.`);
+export const inviteUrl = (token: string) => `${env().APP_URL.replace(/\/$/, "")}/invite/${token}`;
+
+const pendingWhere = (orgId: string) =>
+  and(eq(invitations.orgId, orgId), isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, new Date()));
+
+async function pendingInviteCount(orgId: string, tx: DbOrTx = db) {
+  const [r] = await tx.select({ n: count() }).from(invitations).where(pendingWhere(orgId));
+  return r.n;
+}
+
+export async function listInvitations(ctx: OrgContext) {
+  assertCanManage(ctx);
+  return db
+    .select({ id: invitations.id, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt, lastSentAt: invitations.lastSentAt, invitedByName: users.name })
+    .from(invitations)
+    .leftJoin(users, eq(users.id, invitations.invitedBy))
+    .where(pendingWhere(ctx.orgId))
+    .orderBy(desc(invitations.createdAt));
+}
+
+const InviteRole = z.enum(ROLES).refine((r) => r !== "owner", "Invite as Admin, then make them an owner after they join.");
+
+/** Creates an invite and returns the one-time link (the raw token is never stored). */
+export async function createInvitation(ctx: OrgContext, input: { email: string; role: string }) {
+  assertCanManage(ctx);
+  const email = z.string().trim().toLowerCase().email("Enter a valid email").max(200).parse(input.email);
+  const role = InviteRole.parse(input.role);
+  const plan = planFor(ctx.plan);
+  const token = randomToken();
+  return db.transaction(async (tx) => {
+    const current = await tx.execute<{ email: string }>(sql`select u.email from memberships m join users u on u.id = m.user_id where m.org_id = ${ctx.orgId} for update of m`);
+    if (current.rows.some((r) => r.email.toLowerCase() === email)) throw new AppError("conflict", "That person is already on your team");
+    const [dupe] = await tx.select({ id: invitations.id }).from(invitations).where(and(pendingWhere(ctx.orgId), sql`lower(${invitations.email}) = ${email}`)).limit(1);
+    if (dupe) throw new AppError("conflict", "There's already a pending invite for that email. Use “New link” on it, or revoke it first.");
+    if (current.rows.length + (await pendingInviteCount(ctx.orgId, tx)) >= plan.members) throw seatLimit(plan.name, plan.members);
+    const [inv] = await tx
+      .insert(invitations)
+      .values({ orgId: ctx.orgId, email, role, tokenHash: sha256(token), invitedBy: ctx.userId, expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 864e5) })
+      .returning();
+    await audit(ctx, "team.invite", { type: "invitation", id: inv.id }, { email, role }, tx);
+    return { id: inv.id, email, role, expiresAt: inv.expiresAt, url: inviteUrl(token) };
+  });
+}
+
+/** "Resend": issues a fresh link (the old one stops working) and restarts the 7-day clock. */
+export async function resendInvitation(ctx: OrgContext, invitationId: string) {
+  assertCanManage(ctx);
+  const inv = await owned(ctx, invitations, invitationId, "Invitation");
+  if (inv.acceptedAt) throw invalid("That invitation was already accepted.");
+  if (inv.revokedAt) throw invalid("That invitation was revoked. Send a new one instead.");
+  if (inv.expiresAt <= new Date()) {
+    // An expired invite no longer holds a seat; re-check before reviving it.
+    const plan = planFor(ctx.plan);
+    const [m] = await db.select({ n: count() }).from(memberships).where(eq(memberships.orgId, ctx.orgId));
+    if (m.n + (await pendingInviteCount(ctx.orgId)) >= plan.members) throw seatLimit(plan.name, plan.members);
+  }
+  const token = randomToken();
+  const [u] = await db
+    .update(invitations)
+    .set({ tokenHash: sha256(token), expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 864e5), lastSentAt: new Date() })
+    .where(and(eq(invitations.id, inv.id), eq(invitations.orgId, ctx.orgId), isNull(invitations.acceptedAt), isNull(invitations.revokedAt)))
+    .returning();
+  if (!u) throw invalid("That invitation can't be resent any more.");
+  await audit(ctx, "team.invite_resend", { type: "invitation", id: inv.id }, { email: inv.email });
+  return { id: u.id, email: u.email, role: u.role, expiresAt: u.expiresAt, url: inviteUrl(token) };
+}
+
+export async function revokeInvitation(ctx: OrgContext, invitationId: string) {
+  assertCanManage(ctx);
+  const inv = await owned(ctx, invitations, invitationId, "Invitation");
+  if (inv.acceptedAt) throw invalid("That invitation was already accepted. Remove the member instead.");
+  if (inv.revokedAt) return;
+  await db.update(invitations).set({ revokedAt: new Date() }).where(and(eq(invitations.id, inv.id), eq(invitations.orgId, ctx.orgId)));
+  await audit(ctx, "team.invite_revoke", { type: "invitation", id: inv.id }, { email: inv.email });
+}
+
+export type InviteStatus = "valid" | "expired" | "revoked" | "used" | "invalid";
+export interface InvitePreview { status: InviteStatus; orgName?: string; role?: Role; email?: string; inviterName?: string | null; expiresAt?: Date; daysLeft?: number; hasAccount?: boolean }
+
+const statusOf = (inv: typeof invitations.$inferSelect, now = new Date()): InviteStatus =>
+  inv.acceptedAt ? "used" : inv.revokedAt ? "revoked" : inv.expiresAt <= now ? "expired" : "valid";
+
+/** Public (no session): what an invite link points to. Reveals nothing for unknown tokens. */
+export async function previewInvitation(token: string): Promise<InvitePreview> {
+  if (typeof token !== "string" || token.length < 20 || token.length > 100) return { status: "invalid" };
+  const [r] = await db
+    .select({ inv: invitations, orgName: organizations.name, inviterName: users.name })
+    .from(invitations)
+    .innerJoin(organizations, eq(organizations.id, invitations.orgId))
+    .leftJoin(users, eq(users.id, invitations.invitedBy))
+    .where(eq(invitations.tokenHash, sha256(token)))
+    .limit(1);
+  if (!r) return { status: "invalid" };
+  const status = statusOf(r.inv);
+  if (status !== "valid") return { status, orgName: r.orgName };
+  const [acct] = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${r.inv.email.toLowerCase()}`).limit(1);
+  return { status, orgName: r.orgName, role: r.inv.role as Role, email: r.inv.email, inviterName: r.inviterName, expiresAt: r.inv.expiresAt, daysLeft: Math.max(1, Math.ceil((r.inv.expiresAt.getTime() - Date.now()) / 864e5)), hasAccount: !!acct };
+}
+
+const INVITE_ERRORS: Record<Exclude<InviteStatus, "valid">, string> = {
+  invalid: "This invitation link isn't valid. Ask your team admin for a new one.",
+  expired: "This invitation has expired. Ask your team admin to send a new link.",
+  revoked: "This invitation was revoked. Ask your team admin for a new one.",
+  used: "This invitation was already used. Ask your team admin for a new one if you still need access.",
+};
+
+/** Consumes the invite (row-locked: single use) and creates the membership, respecting seats. */
+async function consumeInvite(tx: DbOrTx, token: string, userId: string, ip: string | null) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 100) throw invalid(INVITE_ERRORS.invalid);
+  const found = await tx.execute<{ id: string }>(sql`select id from invitations where token_hash = ${sha256(token)} for update`);
+  const id = found.rows[0]?.id;
+  if (!id) throw invalid(INVITE_ERRORS.invalid);
+  const [inv] = await tx.select().from(invitations).where(eq(invitations.id, id)).limit(1);
+  const status = statusOf(inv);
+  if (status !== "valid") throw invalid(INVITE_ERRORS[status]);
+  const [org] = await tx.select().from(organizations).where(eq(organizations.id, inv.orgId)).limit(1);
+  if (!org) throw invalid(INVITE_ERRORS.invalid);
+  const plan = planFor(effectivePlanFor(org));
+  if (!plan.features.permissions) throw forbidden(`${org.name} is on a plan without team access right now. Ask them to check their plan.`);
+  const current = await tx.execute<{ user_id: string }>(sql`select user_id from memberships where org_id = ${inv.orgId} for update`);
+  if (current.rows.some((r) => r.user_id === userId)) throw new AppError("conflict", `You're already a member of ${org.name}.`);
+  // This invite's own seat is already counted as pending; the hard cap is members < plan seats.
+  if (current.rows.length >= plan.members) throw seatLimit(plan.name, plan.members);
+  const role = isRole(inv.role) && inv.role !== "owner" ? inv.role : "viewer";
+  const [m] = await tx.insert(memberships).values({ orgId: inv.orgId, userId, role }).returning();
+  await tx.update(invitations).set({ acceptedAt: new Date(), acceptedBy: userId }).where(eq(invitations.id, inv.id));
+  await audit({ orgId: inv.orgId, userId, ip }, "team.invite_accept", { type: "membership", id: m.id }, { invitationId: inv.id, role, invitedEmail: inv.email }, tx);
+  return { orgId: inv.orgId, role, membershipId: m.id };
+}
+
+/** A signed-in user (any account, incl. Apple/Google) accepts an invite. */
+export async function acceptInvitation(token: string, userId: string, ip: string | null = null) {
+  return db.transaction((tx) => consumeInvite(tx, token, userId, ip));
+}
+
+export const InviteSignupInput = z.object({
+  name: z.string().trim().min(1, "Name is required").max(120),
+  password: z.string().min(10, "Use at least 10 characters").max(200),
+});
+
+/** No account yet: creates the user (email = the invited address) and the membership in one transaction. */
+export async function acceptInvitationWithNewAccount(token: string, input: z.input<typeof InviteSignupInput>, ip: string | null = null) {
+  const d = InviteSignupInput.parse(input);
+  const preview = await previewInvitation(token);
+  if (preview.status !== "valid") throw invalid(INVITE_ERRORS[preview.status]);
+  const email = preview.email!.toLowerCase();
+  const passwordHash = await hashPassword(d.password);
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
+    if (existing) throw new AppError("conflict", "An account with this email already exists. Sign in to accept the invitation.");
+    const [u] = await tx.insert(users).values({ email, name: d.name, passwordHash }).returning();
+    const r = await consumeInvite(tx, token, u.id, ip);
+    await audit({ orgId: r.orgId, userId: u.id, ip }, "account.register", { type: "user", id: u.id }, { via: "invitation" }, tx);
+    return { userId: u.id, orgId: r.orgId };
+  });
 }

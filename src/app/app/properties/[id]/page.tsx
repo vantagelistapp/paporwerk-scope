@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronRight, FolderKanban, Mail, MapPin, Phone, Plus, User } from "lucide-react";
 import { Badge, Card, CardBody, CardHeader, LinkButton, PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { getProperty, listCustomers } from "@/server/services/projects";
@@ -11,7 +11,7 @@ import { ProjectStatusBadge } from "@/components/projects/status-badge";
 import { formatAddress, modeLabel, relativeTime } from "@/components/projects/format";
 
 async function load(id: string) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("customers.view")).ctx;
   try {
     return { ctx, ...(await getProperty(ctx, id)) };
   } catch (e) {

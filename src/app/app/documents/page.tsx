@@ -3,7 +3,7 @@ import { FileText, Plus, Search } from "lucide-react";
 import { EmptyState, Input, LinkButton, Select, cn } from "@/components/ui";
 import { DocumentList } from "@/components/documents/document-list";
 import { ScreenBar } from "@/components/documents/screen-bar";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { listDocuments } from "@/server/services/documents";
 import { signatureStatesByDocument } from "@/server/services/signatures";
@@ -18,7 +18,7 @@ const STATUS_TABS = [
 ];
 
 export default async function DocumentsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.view")).ctx;
   const sp = await searchParams;
   const str = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).slice(0, 200) : "");
   const q = str("q");

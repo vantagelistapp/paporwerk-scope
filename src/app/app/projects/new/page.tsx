@@ -1,4 +1,4 @@
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { listCustomers, listProperties, projectLimitStatus } from "@/server/services/projects";
 import { NewProjectForm } from "@/components/projects/new-project-form";
 import { ScreenTopBar } from "@/components/capture/top-bar";
@@ -8,7 +8,7 @@ import { PROJECT_MODES, type ProjectMode } from "@/lib/contracts/domain";
 export const metadata = { title: "New project" };
 
 export default async function NewProjectPage({ searchParams }: { searchParams: Promise<{ mode?: string; propertyId?: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("projects.create")).ctx;
   const sp = await searchParams;
   const [props, custs, lim] = await Promise.all([listProperties(ctx), listCustomers(ctx), projectLimitStatus(ctx)]);
   const mode = (PROJECT_MODES as readonly string[]).includes(sp.mode ?? "") ? (sp.mode as ProjectMode) : "quick_scope";

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
 import { apiRoute, readFormDataLimited } from "@/server/auth/api";
-import type { OrgContext } from "@/server/context";
+import { asCapture, type OrgContext } from "@/server/context";
 import { env } from "@/server/env";
 import { invalid } from "@/server/errors";
 import { ingestAudioCapture } from "@/server/services/recordings";
@@ -31,6 +31,7 @@ export const POST = apiRoute(async (req, ctx) => {
 });
 
 async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
+  ctx = asCapture(ctx); // field techs may capture (assigned projects only, enforced by tenancy)
   // Allow a little multipart/field overhead above the file limit; enforced while streaming.
   const fd = await readFormDataLimited(req, env().MAX_UPLOAD_MB * 1024 * 1024 + 256 * 1024, `Recording is larger than ${env().MAX_UPLOAD_MB} MB.`);
   assertQueueOwner(ctx, fd);

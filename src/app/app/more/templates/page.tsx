@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Lock } from "lucide-react";
 import { PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { listSavedPhrases, listTemplates } from "@/server/services/templates";
 import { TemplatesManager } from "@/components/scope/templates-manager";
@@ -10,7 +10,7 @@ import { addPhraseAction, createTemplateAction, deletePhraseAction, deleteTempla
 export const metadata = { title: "Templates" };
 
 export default async function TemplatesPage() {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("templates.view")).ctx;
   const [tpl, phrases] = await Promise.all([listTemplates(ctx), listSavedPhrases(ctx)]);
   const editable = canEdit(ctx);
   return (

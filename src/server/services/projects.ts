@@ -4,8 +4,8 @@ import { z } from "zod";
 import { db } from "@/server/db";
 import { areas, auditEvents, customers, documents, photos, projects, properties, users, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertRole } from "@/server/context";
-import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
+import { assertRole, can } from "@/server/context";
+import { inOrg, owned, ownedOrNull, projectScopeSql } from "@/server/tenancy";
 import { nextCounter } from "@/server/counters";
 import { audit } from "@/server/audit";
 import { planFor } from "@/lib/plans";
@@ -312,7 +312,7 @@ export async function reviewQueue(ctx: OrgContext) {
     select p.id as project_id, p.name, p.reference_number, count(si.id) as n
     from scope_items si
     join projects p on p.id = si.project_id and p.org_id = ${ctx.orgId}
-    where si.org_id = ${ctx.orgId} and si.needs_review = true and si.status <> 'excluded' and p.status <> 'archived'
+    where si.org_id = ${ctx.orgId} and si.needs_review = true and si.status <> 'excluded' and p.status <> 'archived' and ${projectScopeSql(ctx, sql`p.id`)}
     group by p.id, p.name, p.reference_number, p.updated_at
     order by p.updated_at desc
     limit 20`);
@@ -346,15 +346,18 @@ export interface HomeStats {
 /** Org-wide counts for the home dashboard rows. Every subquery is filtered by org. */
 export async function homeStats(ctx: OrgContext): Promise<HomeStats> {
   const o = ctx.orgId;
+  // Field techs: counts cover only their assigned projects (and no documents — they can't open them).
+  const scoped = projectScopeSql(ctx, sql`p.id`);
+  const docs = can(ctx, "documents.view") ? sql`true` : sql`false`;
   const r = await db.execute<Record<keyof HomeStats, string | number>>(sql`
     select
-      (select count(*) from projects where org_id = ${o} and status = 'active') as "activeProjects",
+      (select count(*) from projects p where p.org_id = ${o} and p.status = 'active' and ${scoped}) as "activeProjects",
       (select count(*) from scope_items si join projects p on p.id = si.project_id and p.org_id = ${o}
-        where si.org_id = ${o} and p.status = 'active' and si.change_order_id is null and si.status <> 'excluded') as "scopeItems",
+        where si.org_id = ${o} and p.status = 'active' and si.change_order_id is null and si.status <> 'excluded' and ${scoped}) as "scopeItems",
       (select count(*) from scope_items si join projects p on p.id = si.project_id and p.org_id = ${o}
-        where si.org_id = ${o} and p.status = 'active' and si.needs_review = true and si.status <> 'excluded') as "needsReview",
+        where si.org_id = ${o} and p.status = 'active' and si.needs_review = true and si.status <> 'excluded' and ${scoped}) as "needsReview",
       (select count(*) from documents d join projects p on p.id = d.project_id and p.org_id = ${o}
-        where d.org_id = ${o} and p.status <> 'archived') as "reports",
+        where d.org_id = ${o} and p.status <> 'archived' and ${scoped} and ${docs}) as "reports",
       (select count(*) from properties where org_id = ${o}) as "properties",
       (select count(*) from customers where org_id = ${o}) as "customers"`);
   const row = r.rows[0];
@@ -384,7 +387,7 @@ export async function listOrgActivity(ctx: OrgContext, opts: { limit?: number } 
     .from(auditEvents)
     .innerJoin(projects, and(eq(projects.id, auditEvents.projectId), eq(projects.orgId, ctx.orgId)))
     .leftJoin(users, eq(users.id, auditEvents.userId))
-    .where(eq(auditEvents.orgId, ctx.orgId))
+    .where(and(eq(auditEvents.orgId, ctx.orgId), projectScopeSql(ctx, auditEvents.projectId)))
     .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
     .limit(limit);
 }

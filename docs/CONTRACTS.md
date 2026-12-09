@@ -1,5 +1,12 @@
 # Shared contract changelog
 
+## 1.4.0 — 2026-12-09 (team roles, project sharing, invitations)
+- Roles: `ROLES` += `field_tech`; `ROLE_RANK` = viewer 0 < field_tech 1 < member 2 < admin 3 < owner 4 (relative order of existing roles unchanged; `member` is shown as **Estimator**). `ROLE_META` labels/descriptions, `isRole()`.
+- Permission matrix `src/lib/permissions.ts` (`roleCan`, `Permission`); server helpers in `src/server/context.ts`: `can(ctx, p)`, `assertCan(ctx, p)`, `effectiveRole`, `isProjectRestricted`, `asCapture(ctx, p?)` (capture entry points only: lets a field tech through the capture services' `assertRole(ctx, "member")`, keeping the real role in `OrgContext.actualRole`). Page guard `requirePermission(p)` in `src/server/auth/session.ts` (404 when missing).
+- Tenancy (`src/server/tenancy.ts`): `inOrg`/`owned` add role scoping — field techs only see projects in `project_members` (projects + every table with `projectId`, + annotations); without `pricing.view` the money tables (estimates, change_orders, contract_baselines, documents, document_revisions, share_links, acknowledgments, signature_requests) read as empty / not found. Raw SQL uses `projectScopeSql(ctx, expr)`.
+- New tables `project_members`, `invitations` (token sha256 at rest, 7-day expiry, single use) — migration `0009_team_roles`. `safeNext` also allows `/invite/<token>`.
+- Routes: public `/invite/[token]` (accept / sign up / sign in with `next`).
+
 ## 1.3.0 — 2026-12-09 (client e-signature)
 - New table `signature_requests` (token hashed `sha256("sign:"+token)`, partial unique index: one pending/signed request per revision); `document_revisions` + `client_signed_at`, `signature_request_id` — migration `0004_client_esignature`.
 - New contract `src/lib/contracts/esign.ts` (consent text + `ESIGN_CONSENT_VERSION`, display states, PNG limits). Plan feature `clientSignatures` (Pro/Business).

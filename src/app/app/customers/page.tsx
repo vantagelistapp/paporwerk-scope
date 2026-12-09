@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 import { Input, PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { listCustomers } from "@/server/services/projects";
 import { CustomerList } from "@/components/customers/customer-list";
@@ -8,7 +8,7 @@ import { CustomerList } from "@/components/customers/customer-list";
 export const metadata = { title: "Customers" };
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("customers.view")).ctx;
   const q = ((await searchParams).q ?? "").trim().slice(0, 100);
   const rows = await listCustomers(ctx, q || undefined);
   return (

@@ -126,7 +126,9 @@ export async function oauthCallback(req: NextRequest, providerRaw: string): Prom
     // Never carry a pre-existing session across a login (fixation / account switching on shared devices).
     await destroySession();
     await createSession(r.userId, r.orgId);
-    return redirectTo(r.created ? "/app?welcome=1" : safeNext(flow.next));
+    // A new account that came from a team invite goes back to the invite to join that team.
+    const next = safeNext(flow.next);
+    return redirectTo(r.created && !next.startsWith("/invite/") ? "/app?welcome=1" : next);
   } catch (e) {
     if (e instanceof OAuthSignInError) return errorRedirect(flow.from, e.code, provider);
     if (e instanceof OAuthFlowError) return errorRedirect(flow.from, e.code, provider);

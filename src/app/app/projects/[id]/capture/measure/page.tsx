@@ -1,7 +1,7 @@
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { listMeasurements } from "@/server/services/measurements";
 import { listScopeItems } from "@/server/services/scope-items";
-import { toClientItem, toClientMeasurement } from "@/components/pricing/types";
+import { toClientItem, toClientMeasurement, withoutPricing } from "@/components/pricing/types";
 import { MeasureScreen } from "@/components/capture/measure-screen";
 import { ScreenTopBar } from "@/components/capture/top-bar";
 import { loadProject } from "../../_data";
@@ -15,7 +15,8 @@ export default async function MeasurePage({ params, searchParams }: { params: Pr
   const { ctx, project, areas, walkthroughs } = await loadProject(id);
   const [items, measurements] = await Promise.all([listScopeItems(ctx, id), listMeasurements(ctx, id)]);
   const walkthroughId = pickWalkthrough(walkthroughs, sp.walkthrough, project.mode);
-  const clientItems = items.map((r) => toClientItem(r.item));
+  // Field techs never receive money fields (the client component only needs quantities/units).
+  const clientItems = items.map((r) => (can(ctx, "pricing.view") ? toClientItem(r.item) : withoutPricing(toClientItem(r.item))));
   return (
     <div className="mx-auto max-w-xl">
       <ScreenTopBar title="Add Measurements" back={`/app/projects/${id}/capture${walkthroughId ? `?walkthrough=${encodeURIComponent(walkthroughId)}` : ""}`} />
@@ -24,7 +25,7 @@ export default async function MeasurePage({ params, searchParams }: { params: Pr
         areas={areas.map((a) => ({ id: a.id, name: a.name }))}
         items={clientItems}
         measurements={measurements.map(toClientMeasurement)}
-        canEdit={canEdit(ctx) && project.status !== "archived"}
+        canEdit={can(ctx, "capture") && project.status !== "archived"}
         initialItemId={clientItems.some((i) => i.id === sp.item) ? (sp.item as string) : null}
       />
     </div>

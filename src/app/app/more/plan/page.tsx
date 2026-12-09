@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, CheckCircle2, Info, Minus, XCircle } from "lucide-react";
 import { Badge, Card, CardBody, CardHeader, PageHeader, Section } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { usageThisMonth } from "@/server/ai/metering";
 import { projectLimitStatus } from "@/server/services/projects";
 import { listMembers } from "@/server/services/team";
@@ -39,7 +39,7 @@ const STATUS: Record<string, { label: string; tone: "success" | "info" | "warnin
 const fmtDate = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 export default async function PlanPage({ searchParams }: { searchParams: Promise<{ checkout?: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("org.view")).ctx;
   const sp = await searchParams;
   const plan = planFor(ctx.plan);
   const [usage, lim, members, drafting, billing] = await Promise.all([usageThisMonth(ctx.orgId), projectLimitStatus(ctx), listMembers(ctx), draftingUsage(ctx), billingOverview(ctx)]);

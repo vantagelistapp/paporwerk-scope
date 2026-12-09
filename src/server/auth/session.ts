@@ -1,13 +1,14 @@
 import "server-only";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/server/db";
 import { memberships, organizations, sessions, users } from "@/server/db/schema";
 import { randomToken, sha256 } from "./crypto";
 import { ipFromHeaders } from "./ip";
-import type { OrgContext } from "@/server/context";
+import { can, type OrgContext } from "@/server/context";
+import type { Permission } from "@/lib/permissions";
 import type { Role } from "@/lib/contracts/domain";
 import type { PlanId } from "@/lib/plans";
 import { effectivePlanFor, enforceBillingGrace } from "@/server/billing";
@@ -82,4 +83,15 @@ export async function requireSession(): Promise<SessionInfo> {
 }
 export async function requireCtx(): Promise<OrgContext> {
   return (await requireSession()).ctx;
+}
+
+/**
+ * Page guard: the session must hold permission `p` (src/lib/permissions.ts), else the page 404s
+ * (same answer as a record that doesn't exist). Call it at the top of the PAGE, not a layout:
+ * layouts are not re-rendered on every navigation and are no security boundary.
+ */
+export async function requirePermission(p: Permission): Promise<SessionInfo> {
+  const s = await requireSession();
+  if (!can(s.ctx, p)) notFound();
+  return s;
 }

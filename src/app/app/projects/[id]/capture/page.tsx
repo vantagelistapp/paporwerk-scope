@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { canEdit } from "@/server/context";
+import { asCapture, can } from "@/server/context";
 import { env } from "@/server/env";
 import { startWalkthrough } from "@/server/services/projects";
 import { listCaptureFeed, serverTranscriptionAvailable } from "@/server/services/transcripts";
@@ -14,7 +14,7 @@ export default async function CapturePage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const { ctx, project, areas, walkthroughs } = await loadProject(id);
-  const editable = canEdit(ctx);
+  const editable = can(ctx, "capture");
   const required = WALKTHROUGH_MODES.has(project.mode);
 
   const wParam = typeof sp.walkthrough === "string" ? sp.walkthrough : undefined;
@@ -27,7 +27,7 @@ export default async function CapturePage({ params, searchParams }: { params: Pr
     const open = walkthroughs.find((w) => w.status === "in_progress");
     if (open) redirect(`/app/projects/${id}/capture?walkthrough=${open.id}`);
     if (editable && project.status !== "archived") {
-      const w = await startWalkthrough(ctx, id, {});
+      const w = await startWalkthrough(asCapture(ctx), id, {});
       redirect(`/app/projects/${id}/capture?walkthrough=${w.id}`);
     }
   }

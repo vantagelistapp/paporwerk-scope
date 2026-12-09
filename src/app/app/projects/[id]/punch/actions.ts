@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requireCtx } from "@/server/auth/session";
+import { asCapture } from "@/server/context";
 import { toResult, type ActionResult } from "@/server/action";
 import {
   createPunchItemsFromScopeItems,
@@ -23,7 +24,7 @@ const reval = (projectId: string) => revalidatePath(`/app/projects/${projectId}/
 
 export async function quickAddPunchAction(projectId: string, title: string, areaId: string | null): Promise<ActionResult<ClientPunch>> {
   return toResult(async () => {
-    const row = await quickAddPunchItem(await requireCtx(), projectId, title, areaId);
+    const row = await quickAddPunchItem(asCapture(await requireCtx(), "punch.update"), projectId, title, areaId);
     reval(projectId);
     return toClientPunch(row);
   });
@@ -31,7 +32,7 @@ export async function quickAddPunchAction(projectId: string, title: string, area
 
 export async function updatePunchAction(projectId: string, id: string, patch: Partial<PunchItemInputT>): Promise<ActionResult<ClientPunch>> {
   return toResult(async () => {
-    const row = await updatePunchItem(await requireCtx(), id, patch);
+    const row = await updatePunchItem(asCapture(await requireCtx(), "punch.update"), id, patch);
     reval(projectId);
     return toClientPunch(row);
   });
@@ -39,7 +40,7 @@ export async function updatePunchAction(projectId: string, id: string, patch: Pa
 
 export async function setPunchStatusAction(projectId: string, id: string, status: PunchStatus): Promise<ActionResult<ClientPunch>> {
   return toResult(async () => {
-    const row = await setPunchStatus(await requireCtx(), id, status);
+    const row = await setPunchStatus(asCapture(await requireCtx(), "punch.update"), id, status);
     reval(projectId);
     return toClientPunch(row);
   });
@@ -47,7 +48,7 @@ export async function setPunchStatusAction(projectId: string, id: string, status
 
 export async function togglePunchDoneAction(projectId: string, id: string): Promise<ActionResult<ClientPunch>> {
   return toResult(async () => {
-    const row = await togglePunchDone(await requireCtx(), id);
+    const row = await togglePunchDone(asCapture(await requireCtx(), "punch.update"), id);
     reval(projectId);
     return toClientPunch(row);
   });
@@ -63,7 +64,7 @@ export async function deletePunchAction(projectId: string, id: string): Promise<
 
 export async function reorderPunchAction(projectId: string, ids: string[]): Promise<ActionResult<null>> {
   return toResult(async () => {
-    await reorderPunchItems(await requireCtx(), projectId, ids);
+    await reorderPunchItems(asCapture(await requireCtx(), "punch.update"), projectId, ids);
     reval(projectId);
     return null;
   });
@@ -71,7 +72,7 @@ export async function reorderPunchAction(projectId: string, ids: string[]): Prom
 
 export async function punchFromScopeAction(projectId: string, scopeItemIds: string[]): Promise<ActionResult<number>> {
   return toResult(async () => {
-    const rows = await createPunchItemsFromScopeItems(await requireCtx(), projectId, scopeItemIds);
+    const rows = await createPunchItemsFromScopeItems(asCapture(await requireCtx(), "punch.update"), projectId, scopeItemIds);
     reval(projectId);
     return rows.length;
   });
@@ -79,7 +80,7 @@ export async function punchFromScopeAction(projectId: string, scopeItemIds: stri
 
 export async function punchPhotosAction(projectId: string, id: string): Promise<ActionResult<{ id: string; thumbUrl: string; caption: string | null }[]>> {
   return toResult(async () => {
-    const d = await getPunchItem(await requireCtx(), id);
+    const d = await getPunchItem(asCapture(await requireCtx(), "punch.update"), id);
     if (d.item.projectId !== projectId) return [];
     return d.photos.map((p) => ({ id: p.id, thumbUrl: signedMediaUrl(p.thumbKey), caption: p.caption }));
   });
@@ -87,7 +88,7 @@ export async function punchPhotosAction(projectId: string, id: string): Promise<
 
 export async function linkPunchPhotoAction(projectId: string, id: string, photoId: string, linked: boolean): Promise<ActionResult<null>> {
   return toResult(async () => {
-    const ctx = await requireCtx();
+    const ctx = asCapture(await requireCtx(), "punch.update");
     if (linked) await linkPunchPhoto(ctx, id, photoId);
     else await unlinkPunchPhoto(ctx, id, photoId);
     reval(projectId);

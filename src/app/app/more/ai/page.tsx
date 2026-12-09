@@ -1,6 +1,6 @@
 import { Info, Lock } from "lucide-react";
 import { PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { ROLE_RANK } from "@/lib/contracts/domain";
 import { getAiSettings, draftingUsage } from "@/server/services/ai-drafting";
 import { AiDraftingForm } from "@/components/settings/ai-drafting-form";
@@ -9,7 +9,7 @@ import { AiSpendMeter } from "@/components/settings/ai-spend-meter";
 export const metadata = { title: "AI drafting" };
 
 export default async function AiSettingsPage() {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("org.view")).ctx;
   const [s, usage] = await Promise.all([getAiSettings(ctx), draftingUsage(ctx)]);
   const isAdmin = ROLE_RANK[ctx.role] >= ROLE_RANK.admin;
   const installOff = !s.status.globalEnabled || !s.status.providerConfigured;

@@ -4,6 +4,9 @@ import { Badge, EmptyState, Input, LinkButton, PageHeader } from "@/components/u
 import { cn } from "@/components/ui/cn";
 import { requireCtx } from "@/server/auth/session";
 import { listProjects } from "@/server/services/projects";
+import { crewByProject } from "@/server/services/project-crew";
+import { can } from "@/server/context";
+import { AvatarStack } from "@/components/team/avatar";
 import { ProjectStatusBadge } from "@/components/projects/status-badge";
 import { modeLabel, relativeTime } from "@/components/projects/format";
 
@@ -21,11 +24,15 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const q = (sp.q ?? "").trim().slice(0, 100);
   const status = FILTERS.some((f) => f.v === sp.status) ? sp.status! : "active";
   const rows = await listProjects(ctx, { q: q || undefined, status });
+  const crew = await crewByProject(ctx, rows.map((r) => r.project.id));
+  const canCreate = can(ctx, "projects.create");
+  const assignedOnly = !can(ctx, "projects.viewAll");
   const href = (s: string) => `/app/projects?${new URLSearchParams({ ...(q ? { q } : {}), status: s })}`;
 
   return (
     <div>
-      <PageHeader title="Projects" actions={<LinkButton href="/app/projects/new"><Plus className="size-5" /> New project</LinkButton>} />
+      <PageHeader title="Projects" subtitle={assignedOnly ? "Projects you're assigned to" : undefined}
+        actions={canCreate ? <LinkButton href="/app/projects/new"><Plus className="size-5" /> New project</LinkButton> : undefined} />
 
       <form role="search" className="relative mb-3" action="/app/projects">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-subtle" />
@@ -45,8 +52,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         <EmptyState
           icon={<FolderKanban />}
           title={q ? "No matching projects" : status === "active" ? "No active projects" : `No ${status} projects`}
-          body={q ? "Try a different search." : status === "active" ? "Start a project to walk a property, capture notes and photos, and produce a scope of work." : undefined}
-          action={!q && status === "active" ? <LinkButton href="/app/projects/new" size="lg"><Plus className="size-5" /> New project</LinkButton> : undefined}
+          body={q ? "Try a different search." : assignedOnly ? "When someone assigns you to a project, it shows up here." : status === "active" ? "Start a project to walk a property, capture notes and photos, and produce a scope of work." : undefined}
+          action={!q && status === "active" && canCreate ? <LinkButton href="/app/projects/new" size="lg"><Plus className="size-5" /> New project</LinkButton> : undefined}
         />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">
@@ -69,6 +76,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                 <div className="mt-3 flex gap-4 text-sm text-muted">
                   <span className="inline-flex items-center gap-1.5"><ClipboardList className="size-4" /> {r.itemCount} items</span>
                   <span className="inline-flex items-center gap-1.5"><Camera className="size-4" /> {r.photoCount} photos</span>
+                  {crew.get(r.project.id)?.length ? <span className="ml-auto"><AvatarStack names={crew.get(r.project.id)!.map((c) => c.name)} max={3} /></span> : null}
                 </div>
               </Link>
             </li>

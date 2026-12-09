@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Building2, MapPin, User } from "lucide-react";
 import { Badge } from "@/components/ui";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
 import { listCustomers, listProperties } from "@/server/services/projects";
 import { ProjectChrome } from "@/components/projects/project-chrome";
 import { ProjectStatusBadge } from "@/components/projects/status-badge";
@@ -40,9 +40,11 @@ export default async function ProjectLayout({ children, params }: { children: Re
             <dt className="text-xs text-muted">Property</dt>
             <dd className="truncate">
               {property ? (
-                <Link href={`/app/properties/${property.id}`} className="hover:text-brand">
-                  {address ? `${property.name !== property.addressLine1 ? `${property.name} · ` : ""}${address}` : property.name}
-                </Link>
+                can(ctx, "customers.view") ? (
+                  <Link href={`/app/properties/${property.id}`} className="hover:text-brand">
+                    {address ? `${property.name !== property.addressLine1 ? `${property.name} · ` : ""}${address}` : property.name}
+                  </Link>
+                ) : <span>{address ? `${property.name !== property.addressLine1 ? `${property.name} · ` : ""}${address}` : property.name}</span>
               ) : <span className="text-muted">No property</span>}
             </dd>
           </div>
@@ -76,11 +78,16 @@ export default async function ProjectLayout({ children, params }: { children: Re
         projectId={project.id}
         name={project.name}
         overview={overview}
+        hiddenSections={[
+          ...(can(ctx, "pricing.view") ? [] : ["pricing"]),
+          ...(can(ctx, "changeOrders.view") ? [] : ["change-orders"]),
+          ...(can(ctx, "documents.view") ? [] : ["documents"]),
+        ]}
         areas={<AreaManager projectId={project.id} canEdit={editable} areas={areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind }))} />}
         walkthroughs={
           <WalkthroughList
             projectId={project.id}
-            canEdit={editable}
+            canEdit={can(ctx, "capture")}
             walkthroughs={walkthroughs.map((w) => ({ id: w.id, title: w.title, status: w.status, startedAt: w.startedAt, completedAt: w.completedAt }))}
           />
         }

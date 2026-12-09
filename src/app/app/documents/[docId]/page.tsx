@@ -9,7 +9,7 @@ import { ShareManager } from "@/components/documents/share-manager";
 import { PdfPager } from "@/components/documents/pdf-pager";
 import { ScreenBar } from "@/components/documents/screen-bar";
 import { fmtDate, fmtDateTime } from "@/components/documents/format";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { approvalWarnings, getDocument, getRevision, signSnapshotMedia } from "@/server/services/documents";
@@ -24,7 +24,7 @@ import { approveRevisionAction, createShareLinkAction, regenerateAction, request
 
 export async function generateMetadata({ params }: { params: Promise<{ docId: string }> }) {
   const { docId } = await params;
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.view")).ctx;
   try {
     const { document } = await getDocument(ctx, docId);
     return { title: `${document.number} · ${document.title}` };
@@ -67,7 +67,7 @@ const chip = "inline-flex h-11 items-center gap-2 rounded-xl border border-borde
 export default async function DocumentPage({ params, searchParams }: { params: Promise<{ docId: string }>; searchParams: Promise<{ rev?: string }> }) {
   const { docId } = await params;
   const { rev } = await searchParams;
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.view")).ctx;
   let data: Awaited<ReturnType<typeof getDocument>>;
   let sel: Awaited<ReturnType<typeof getRevision>>;
   try {

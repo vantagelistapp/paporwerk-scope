@@ -234,7 +234,7 @@ export async function projectPhotoPackage(ctx: OrgContext, projectId: string, op
 /** Tables that are never exported (secrets / internal plumbing). */
 const EXCLUDED_TABLES = new Set(["sessions", "password_resets", "jobs"]);
 /** Columns stripped from export (secrets). */
-const STRIPPED_COLUMNS: Record<string, string[]> = { share_links: ["tokenHash"], signature_requests: ["tokenHash"] };
+const STRIPPED_COLUMNS: Record<string, string[]> = { share_links: ["tokenHash"], signature_requests: ["tokenHash"], invitations: ["tokenHash"] };
 const CSV_TABLES = ["projects", "scope_items", "punch_items", "measurements"];
 export const DEFAULT_EXPORT_MAX_BYTES = 500 * 1024 * 1024;
 

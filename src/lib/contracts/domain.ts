@@ -132,9 +132,25 @@ export type PhotoPhase = (typeof PHOTO_PHASES)[number];
 export const PUNCH_STATUSES = ["open", "in_progress", "done", "verified"] as const;
 export type PunchStatus = (typeof PUNCH_STATUSES)[number];
 
-export const ROLES = ["owner", "admin", "member", "viewer"] as const;
+/**
+ * Team roles. Stored values are stable; contractor-facing names live in ROLE_META:
+ *   owner = Owner, admin = Admin / Office manager, member = Estimator, field_tech = Field tech, viewer = Viewer.
+ * ROLE_RANK keeps the linear `assertRole(ctx, min)` checks working: field_tech sits between viewer and
+ * member, so every existing `assertRole(ctx, "member")` mutation stays closed to field techs by default.
+ * Field-tech capture is opened explicitly at the entry points (see `asCapture` in src/server/context.ts);
+ * finer distinctions (pricing visibility, sending, approving) go through `can()` / src/lib/permissions.ts.
+ */
+export const ROLES = ["owner", "admin", "member", "field_tech", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
-export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
+export const ROLE_RANK: Record<Role, number> = { viewer: 0, field_tech: 1, member: 2, admin: 3, owner: 4 };
+export const ROLE_META: Record<Role, { label: string; description: string }> = {
+  owner: { label: "Owner", description: "Everything, including billing, ownership and the team." },
+  admin: { label: "Admin", description: "Office manager: everything except making or removing owners." },
+  member: { label: "Estimator", description: "Creates and edits projects, scope, pricing, documents and change orders; sends for signature." },
+  field_tech: { label: "Field tech", description: "Captures photos, voice notes, notes and measurements and updates punch lists on assigned projects only. Never sees prices." },
+  viewer: { label: "Viewer", description: "Read-only access to every project." },
+};
+export const isRole = (r: unknown): r is Role => typeof r === "string" && (ROLES as readonly string[]).includes(r);
 
 export const DOCUMENT_KINDS = [
   "scope_of_work",

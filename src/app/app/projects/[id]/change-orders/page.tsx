@@ -1,3 +1,4 @@
+import { requirePermission } from "@/server/auth/session";
 import Link from "next/link";
 import { ChevronRight, Download, FileDiff, Lock } from "lucide-react";
 import { Badge, Card, EmptyState } from "@/components/ui";
@@ -19,6 +20,7 @@ export const metadata = { title: "Change orders" };
 
 export default async function ChangeOrdersPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await requirePermission("changeOrders.view");
   const { ctx } = await loadProject(id);
   const list = await listChangeOrders(ctx, id);
   const contract = await getContractSummary(ctx, id, list.map((x) => ({ status: x.changeOrder.status, total: x.total, scheduleImpactDays: x.changeOrder.scheduleImpactDays })));

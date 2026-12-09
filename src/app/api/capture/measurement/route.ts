@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import { apiRoute, readFormDataLimited } from "@/server/auth/api";
-import type { OrgContext } from "@/server/context";
+import { asCapture, type OrgContext } from "@/server/context";
 import { invalid } from "@/server/errors";
 import { captureQueuedMeasurement } from "@/server/services/measurements";
 import { assertQueueOwner } from "@/server/services/offline";
@@ -42,6 +42,7 @@ function json(raw: string | null, what: string): unknown {
 }
 
 async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
+  ctx = asCapture(ctx); // field techs may capture (assigned projects only, enforced by tenancy)
   const fd = await readFormDataLimited(req, MAX_BODY, "Measurement is too large.");
   assertQueueOwner(ctx, fd);
   const str = (k: string) => {

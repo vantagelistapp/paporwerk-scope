@@ -1,3 +1,4 @@
+import { requirePermission } from "@/server/auth/session";
 import Link from "next/link";
 import { Download, FileSignature, FileText, Plus } from "lucide-react";
 import { listSignatureRequests, signatureStatesByDocument } from "@/server/services/signatures";
@@ -19,6 +20,7 @@ export const metadata = { title: "Reports" };
 export default async function ProjectDocumentsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   const sp = await searchParams;
+  await requirePermission("documents.view");
   const { ctx, project } = await loadProject(id);
   const [form, docs, sigs] = await Promise.all([documentFormData(ctx, id), listDocuments(ctx, { projectId: id }), listSignatureRequests(ctx, { projectId: id })]);
   const sigStates = await signatureStatesByDocument(ctx, docs.map((d) => d.document.id));

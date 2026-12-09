@@ -1,4 +1,4 @@
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { env } from "@/server/env";
 import { serverTranscriptionAvailable } from "@/server/services/transcripts";
 import { DictateScreen } from "@/components/capture/dictate-screen";
@@ -16,7 +16,7 @@ export default async function DictatePage({ params, searchParams }: { params: Pr
       projectId={id}
       areas={areas.map((a) => ({ id: a.id, name: a.name }))}
       walkthroughId={pickWalkthrough(walkthroughs, sp.walkthrough, project.mode)}
-      canEdit={canEdit(ctx) && project.status !== "archived"}
+      canEdit={can(ctx, "capture") && project.status !== "archived"}
       serverTranscription={serverTranscriptionAvailable()}
       maxUploadMb={env().MAX_UPLOAD_MB}
     />

@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/server/db";
 import { areas, projects, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { inOrg } from "@/server/tenancy";
 import { WALKTHROUGH_MODES } from "@/app/app/projects/[id]/capture/_context";
@@ -54,7 +54,7 @@ export async function offlineBootstrap(ctx: OrgContext): Promise<OfflineBootstra
         .orderBy(desc(walkthroughs.startedAt))
     : [];
   return {
-    identity: { userId: ctx.userId, orgId: ctx.orgId, role: ctx.role, canCapture: canEdit(ctx) },
+    identity: { userId: ctx.userId, orgId: ctx.orgId, role: ctx.role, canCapture: can(ctx, "capture") },
     projects: rows.map(({ mode, ...r }) => ({
       ...r,
       areas: areaRows.filter((a) => a.projectId === r.id).map((a) => ({ id: a.id, name: a.name })),

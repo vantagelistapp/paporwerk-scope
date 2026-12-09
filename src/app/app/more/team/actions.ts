@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
-import { addMember, changeMemberRole, removeMember } from "@/server/services/team";
+import { addMember, changeMemberRole, createInvitation, removeMember, resendInvitation, revokeInvitation } from "@/server/services/team";
 
 export async function addMemberAction(_prev: unknown, fd: FormData): Promise<ActionResult<void>> {
   const ctx = await requireCtx();
@@ -22,5 +22,34 @@ export async function removeMemberAction(membershipId: string): Promise<ActionRe
   const ctx = await requireCtx();
   const r = await toResult(() => removeMember(ctx, membershipId));
   if (r.ok) revalidatePath("/app", "layout");
+  return r;
+}
+
+export interface InviteLink { id: string; email: string; role: string; url: string; expiresAt: string }
+
+export async function createInviteAction(email: string, role: string): Promise<ActionResult<InviteLink>> {
+  const ctx = await requireCtx();
+  const r = await toResult(async () => {
+    const i = await createInvitation(ctx, { email, role });
+    return { id: i.id, email: i.email, role: i.role, url: i.url, expiresAt: i.expiresAt.toISOString() };
+  });
+  if (r.ok) revalidatePath("/app/more/team");
+  return r;
+}
+
+export async function resendInviteAction(invitationId: string): Promise<ActionResult<InviteLink>> {
+  const ctx = await requireCtx();
+  const r = await toResult(async () => {
+    const i = await resendInvitation(ctx, invitationId);
+    return { id: i.id, email: i.email, role: i.role, url: i.url, expiresAt: i.expiresAt.toISOString() };
+  });
+  if (r.ok) revalidatePath("/app/more/team");
+  return r;
+}
+
+export async function revokeInviteAction(invitationId: string): Promise<ActionResult<void>> {
+  const ctx = await requireCtx();
+  const r = await toResult(() => revokeInvitation(ctx, invitationId));
+  if (r.ok) revalidatePath("/app/more/team");
   return r;
 }

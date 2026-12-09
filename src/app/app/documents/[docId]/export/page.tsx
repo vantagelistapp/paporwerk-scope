@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { ScreenBar } from "@/components/documents/screen-bar";
 import { ExportForm } from "@/components/documents/export-form";
 import { RevisionStatusBadge } from "@/components/documents/document-list";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { projectPhotoCount } from "@/server/services/exports";
@@ -15,7 +15,7 @@ export const metadata = { title: "Export Report" };
 export default async function ExportPage({ params, searchParams }: { params: Promise<{ docId: string }>; searchParams: Promise<{ rev?: string }> }) {
   const { docId } = await params;
   const { rev } = await searchParams;
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.view")).ctx;
   let sel: Awaited<ReturnType<typeof getRevision>>;
   try {
     sel = await getRevision(ctx, docId, rev && /^\d{1,6}$/.test(rev) ? Number(rev) : null);

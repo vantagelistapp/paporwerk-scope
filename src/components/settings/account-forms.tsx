@@ -1,4 +1,5 @@
 "use client";
+import { ROLE_META, isRole } from "@/lib/contracts/domain";
 import { useActionState, useState, useTransition } from "react";
 import { Check, KeyRound } from "lucide-react";
 import { Button, Field, FormError, Input, Select } from "@/components/ui";
@@ -45,7 +46,7 @@ export function OrgSwitcher({ current, orgs }: { current: string; orgs: { id: st
       <FormError message={error} />
       <div className="flex gap-2">
         <Select value={value} onChange={(e) => setValue(e.target.value)} aria-label="Organization">
-          {orgs.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.role})</option>)}
+          {orgs.map((o) => <option key={o.id} value={o.id}>{o.name} ({isRole(o.role) ? ROLE_META[o.role].label : o.role})</option>)}
         </Select>
         <Button size="lg" variant="secondary" disabled={pending || value === current}
           onClick={() => start(async () => { const r = await switchOrgAction(value); if (r && !r.ok) setError(r.error); })}>

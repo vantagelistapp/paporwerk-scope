@@ -1,3 +1,4 @@
+import { requirePermission } from "@/server/auth/session";
 import { notFound } from "next/navigation";
 import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
@@ -48,6 +49,7 @@ const item = (b: { id: string; proposedAction: string; locationLabel: string | n
 
 export default async function ChangeOrderPage({ params }: { params: Promise<{ id: string; coId: string }> }) {
   const { id, coId } = await params;
+  await requirePermission("changeOrders.view");
   const { ctx, customer } = await loadProject(id);
   const d = await load(ctx, id, coId);
   const [base, photos, field, docId, org] = await Promise.all([

@@ -113,10 +113,54 @@ export const memberships = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    role: text("role").notNull().default("member"), // owner | admin | member | viewer
+    role: text("role").notNull().default("member"), // owner | admin | member (Estimator) | field_tech | viewer
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("memberships_org_user_uq").on(t.orgId, t.userId)],
+);
+
+/**
+ * Project crew assignments ("project sharing"). Field techs only see projects they're assigned to;
+ * owners/admins/estimators/viewers see every project regardless. Tenant-scoped (orgId).
+ */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("project_members_project_user_uq").on(t.projectId, t.userId), index("project_members_org_user_idx").on(t.orgId, t.userId)],
+);
+
+/**
+ * Team invitations: a single-use link (raw token only in the link; sha256 at rest), expires after
+ * 7 days, role preselected. Accepting creates the membership (and the account if needed).
+ */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    orgId: orgRef(),
+    email: text("email").notNull(),
+    role: text("role").notNull(), // Role (never "owner")
+    tokenHash: text("token_hash").notNull(),
+    invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("invitations_token_uq").on(t.tokenHash), index("invitations_org_idx").on(t.orgId, t.createdAt)],
 );
 
 export const sessions = pgTable(
@@ -551,6 +595,8 @@ export const scopeItems = pgTable(
     draftRunId: uuid("draft_run_id").references(() => aiDraftRuns.id, { onDelete: "set null" }),
     /** Extractor confidence 0..1 for drafted items (null for manual/template items). */
     draftConfidence: numeric("draft_confidence", { precision: 4, scale: 3 }),
+    /** Drafted suggestions only: untouched per-capture items this suggestion replaces once accepted (string[]). */
+    draftReplaces: jsonb("draft_replaces"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -741,6 +787,8 @@ export const documentRevisions = pgTable(
     /** Set once a client e-signature is completed for this exact revision (locks it; edits need a new revision + signature). */
     clientSignedAt: timestamp("client_signed_at", { withTimezone: true }),
     signatureRequestId: uuid("signature_request_id"),
+    /** Scope of Work revisions: internal pricing inputs + line totals of the snapshot items at revision time (not shown to clients). */
+    pricingInputs: jsonb("pricing_inputs"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
@@ -878,7 +926,7 @@ export const aiUsage = pgTable(
     operation: text("operation").notNull(), // transcribe | extract | describe_photo
     units: numeric("units", { precision: 14, scale: 4 }).notNull().default("0"), // seconds / tokens / images
     costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0), // estimated micro-USD
-    status: text("status").notNull().default("ok"), // ok | blocked | failed
+    status: text("status").notNull().default("ok"), // ok | blocked | failed | reserved (paid call in flight)
     createdAt: createdAt(),
   },
   (t) => [index("ai_usage_org_month_idx").on(t.orgId, t.createdAt)],
@@ -912,7 +960,11 @@ export const aiDraftRuns = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [index("ai_draft_runs_project_idx").on(t.orgId, t.projectId, t.createdAt)],
+  (t) => [
+    index("ai_draft_runs_project_idx").on(t.orgId, t.projectId, t.createdAt),
+    // At most one queued/running run per project: a double tap can't start two paid runs.
+    uniqueIndex("ai_draft_runs_active_uq").on(t.projectId).where(sql`status in ('queued', 'running')`),
+  ],
 );
 
 export const orgCounters = pgTable(

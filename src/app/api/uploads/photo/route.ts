@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { asCapture } from "@/server/context";
 import { apiRoute, readFormDataLimited } from "@/server/auth/api";
 import { AppError, invalid } from "@/server/errors";
 import { env } from "@/server/env";
@@ -21,6 +22,7 @@ type FileResult =
  * Responds 200 with per-file results; 4xx only when the whole request is invalid.
  */
 export const POST = apiRoute(async (req, ctx) => {
+  ctx = asCapture(ctx); // field techs may capture (assigned projects only, enforced by tenancy)
   // Cap enforced while streaming (also covers chunked bodies without Content-Length).
   const form = await readFormDataLimited(req, (env().MAX_UPLOAD_MB * MAX_FILES + 1) * 1024 * 1024, "Upload is too large");
   const str = (k: string) => {

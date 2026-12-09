@@ -2,7 +2,10 @@ import Link from "next/link";
 import { AlertTriangle, Camera, ChevronRight, FileDiff, Images, Mic, MessageSquareText, Plus, StickyNote } from "lucide-react";
 import { EmptyState, LinkButton } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
+import { crewOptions, listProjectCrew } from "@/server/services/project-crew";
+import { CrewStrip } from "@/components/projects/crew-strip";
+import { setProjectCrewAction } from "./actions";
 import { listScopeItems, type ScopeItemRow } from "@/server/services/scope-items";
 import { listPhotos, photoCounts, photoUrls } from "@/server/services/photos";
 import { listCaptureFeed } from "@/server/services/transcripts";
@@ -24,10 +27,19 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "items";
   const { ctx, project, areas } = await loadProject(id);
   const editable = canEdit(ctx) && project.status !== "archived";
+  const capture = can(ctx, "capture") && project.status !== "archived";
+  // Money (contract value, change-order totals) is only loaded for people who may see prices.
+  const showMoney = can(ctx, "changeOrders.view") && can(ctx, "pricing.view");
   const base = `/app/projects/${id}`;
 
-  const [items, counts, cos] = await Promise.all([listScopeItems(ctx, id), photoCounts(ctx, id), listChangeOrders(ctx, id)]);
-  const contract = await getContractSummary(ctx, id, cos.map((x) => ({ status: x.changeOrder.status, total: x.total, scheduleImpactDays: x.changeOrder.scheduleImpactDays })));
+  const [items, counts, cos, crew, crewChoices] = await Promise.all([
+    listScopeItems(ctx, id),
+    photoCounts(ctx, id),
+    showMoney ? listChangeOrders(ctx, id) : Promise.resolve(null),
+    listProjectCrew(ctx, id),
+    can(ctx, "projects.assignCrew") ? crewOptions(ctx, id) : Promise.resolve(null),
+  ]);
+  const contract = cos ? await getContractSummary(ctx, id, cos.map((x) => ({ status: x.changeOrder.status, total: x.total, scheduleImpactDays: x.changeOrder.scheduleImpactDays }))) : null;
   const photoTotal = Object.values(counts).reduce((a, b) => a + b, 0);
 
   const tabs: { key: Tab; label: string }[] = [
@@ -38,7 +50,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
   return (
     <div className="mx-auto max-w-3xl">
-      <ContractStrip href={`${base}/change-orders`} contract={contract} coCount={cos.length} />
+      {contract && cos ? <ContractStrip href={`${base}/change-orders`} contract={contract} coCount={cos.length} /> : null}
+      <CrewStrip
+        crew={crew.map((c) => ({ userId: c.userId, name: c.name }))}
+        options={crewChoices?.map((c) => ({ userId: c.userId, name: c.name, email: c.email, role: c.role, assigned: c.assigned })) ?? null}
+        save={setProjectCrewAction.bind(null, id)}
+      />
       <nav aria-label="Project views" className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
         {tabs.map((t) => (
           <Link
@@ -57,9 +74,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         ))}
       </nav>
 
-      {tab === "items" && <ItemsTab base={base} items={items} areaOrder={areas.map((a) => a.id)} editable={editable} />}
-      {tab === "photos" && <PhotosTab base={base} projectId={id} editable={editable} />}
-      {tab === "notes" && <NotesTab base={base} projectId={id} notes={project.notes ?? ""} editable={editable} />}
+      {tab === "items" && <ItemsTab base={base} items={items} areaOrder={areas.map((a) => a.id)} editable={editable} capture={capture} />}
+      {tab === "photos" && <PhotosTab base={base} projectId={id} editable={capture} />}
+      {tab === "notes" && <NotesTab base={base} projectId={id} notes={project.notes ?? ""} editable={capture} />}
     </div>
   );
 }
@@ -93,7 +110,7 @@ function ContractStrip({ href, contract, coCount }: { href: string; contract: Aw
 
 /* ─────────── Items ─────────── */
 
-function ItemsTab({ base, items, areaOrder, editable }: { base: string; items: ScopeItemRow[]; areaOrder: string[]; editable: boolean }) {
+function ItemsTab({ base, items, areaOrder, editable, capture }: { base: string; items: ScopeItemRow[]; areaOrder: string[]; editable: boolean; capture: boolean }) {
   const review = items.filter((r) => r.item.needsReview).length;
   // Group by area (project area order), unassigned last. Headers only when there is more than one group.
   const groups = new Map<string, { label: string; rows: ScopeItemRow[] }>();
@@ -124,8 +141,8 @@ function ItemsTab({ base, items, areaOrder, editable }: { base: string; items: S
         <EmptyState
           icon={<MessageSquareText />}
           title="No scope items yet"
-          body={editable ? "Walk the job and speak what you see, or add an item by hand." : "Scope items for this project will appear here."}
-          action={editable ? <LinkButton href={`${base}/capture`} size="lg"><Mic className="size-5" /> Start capturing</LinkButton> : undefined}
+          body={capture ? "Walk the job and speak what you see, or add an item by hand." : "Scope items for this project will appear here."}
+          action={capture ? <LinkButton href={`${base}/capture`} size="lg"><Mic className="size-5" /> Start capturing</LinkButton> : undefined}
         />
       ) : (
         <div className="space-y-5">

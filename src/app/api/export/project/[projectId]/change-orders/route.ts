@@ -1,8 +1,10 @@
+import { assertCan } from "@/server/context";
 import { apiRoute } from "@/server/auth/api";
 import { changeOrderLogCsv } from "@/server/services/change-orders";
 
 /** CSV change-order log (CO-001…, status, deltas, approval trail) + contract summary. */
 export const GET = apiRoute<{ projectId: string }>(async (_req, ctx, { projectId }) => {
+  assertCan(ctx, "changeOrders.view");
   const { csv, filename } = await changeOrderLogCsv(ctx, projectId);
   return new Response(csv, {
     headers: {

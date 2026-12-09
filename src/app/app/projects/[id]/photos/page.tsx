@@ -1,6 +1,6 @@
 import { Camera } from "lucide-react";
 import { EmptyState } from "@/components/ui";
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { listPhotos, photoUrls } from "@/server/services/photos";
 import { PHOTO_PHASES, type PhotoPhase } from "@/lib/contracts/domain";
 import { PhotoGallery, type GalleryPhoto } from "@/components/photos/photo-gallery";
@@ -46,7 +46,7 @@ export default async function ProjectPhotosPage({ params, searchParams }: { para
     };
   });
 
-  const editable = canEdit(ctx);
+  const editable = can(ctx, "capture");
   const filtered = !!(areaFilter || phaseFilter);
 
   return (
