@@ -32,11 +32,24 @@ const schema = z.object({
   AI_TRANSCRIPTION_PROVIDER: z.enum(["none", "openai"]).default("none"),
   AI_VISION_PROVIDER: z.enum(["none", "anthropic", "openai"]).default("none"),
   ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_MODEL: z.string().default("claude-sonnet-5-5"),
+  /** Default: Claude Opus 5.5 ($4 / $20 per 1M input/output tokens). Any current model id works, e.g. claude-sonnet-5-5. */
+  ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
+  /** Reasoning effort for Anthropic calls (output_config.effort). Lower = fewer (billed) thinking tokens. */
+  ANTHROPIC_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_TRANSCRIBE_MODEL: z.string().default("whisper-1"),
   /** Global hard ceiling across all orgs, micro-USD per calendar month. 0 = no paid AI at all. */
   AI_GLOBAL_MONTHLY_LIMIT_MICROS: z.coerce.number().int().nonnegative().default(0),
+  /**
+   * Global kill switch for paid "Draft scope with AI". false (default) = every org uses the free
+   * built-in rules engine, whatever its own setting. Each org must ALSO opt in (Settings → AI drafting).
+   */
+  AI_DRAFTING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  /** Per-org cap on "Draft scope" runs per hour (free or paid). */
+  AI_DRAFT_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(20),
   BILLING_ENABLED: z
     .string()
     .optional()

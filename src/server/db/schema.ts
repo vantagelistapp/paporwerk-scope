@@ -64,6 +64,8 @@ export const organizations = pgTable("organizations", {
   currency: text("currency").notNull().default("USD"),
   // Hard AI spend ceiling override in micro-USD per month (null = plan default)
   aiMonthlyLimitMicros: bigint("ai_monthly_limit_micros", { mode: "number" }),
+  /** Owner/admin opt-in for paid AI drafting. Also needs AI_DRAFTING_ENABLED + a provider key (global kill switch). */
+  aiDraftingEnabled: boolean("ai_drafting_enabled").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -466,6 +468,10 @@ export const scopeItems = pgTable(
     // Change-order credit line (work removed from contract scope). Priced positively by the
     // engine and subtracted from totals (src/lib/calc/signed.ts). Always false for base scope.
     isCredit: boolean("is_credit").notNull().default(false),
+    /** Set when the item was produced by "Draft scope" (an unapproved suggestion until userConfirmedAt). */
+    draftRunId: uuid("draft_run_id").references(() => aiDraftRuns.id, { onDelete: "set null" }),
+    /** Extractor confidence 0..1 for drafted items (null for manual/template items). */
+    draftConfidence: numeric("draft_confidence", { precision: 4, scale: 3 }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -797,6 +803,37 @@ export const aiUsage = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("ai_usage_org_month_idx").on(t.orgId, t.createdAt)],
+);
+
+/**
+ * One "Draft scope" run (project or walkthrough). Executed by the Postgres job queue ("ai.draft");
+ * progress is polled by the scope screen. Paid usage itself is recorded in ai_usage by metered().
+ */
+export const aiDraftRuns = pgTable(
+  "ai_draft_runs",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("queued"), // queued | running | done | failed
+    requestedMode: text("requested_mode").notNull().default("rules"), // rules | ai (what the UI promised at start)
+    engine: text("engine"), // what actually ran: "rules@1" | "anthropic:<model>" | mixed "anthropic:<model>+rules@1"
+    fallbackReason: text("fallback_reason"),
+    includePhotos: boolean("include_photos").notNull().default(false),
+    estimateMicros: bigint("estimate_micros", { mode: "number" }).notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    progress: jsonb("progress"), // { step, total, label }
+    summary: jsonb("summary"), // { sources, items, highConfidence, fieldChecks, dropped, kept, replaced }
+    error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_draft_runs_project_idx").on(t.orgId, t.projectId, t.createdAt)],
 );
 
 export const orgCounters = pgTable(

@@ -37,7 +37,7 @@ export function resolveFlagsForPatch(flags: ReviewFlag[], patch: ReviewPatch, ne
   return flags.filter((f) => !drop.has(f.code));
 }
 
-/** Confirming an item accepts everything except safety/specialist flags. */
+/** Confirming an item accepts everything except safety/specialist and field-check flags (those need an explicit resolve). */
 export function flagsAfterConfirm(flags: ReviewFlag[]): ReviewFlag[] {
-  return flags.filter((f) => f.code === "safety_or_specialist");
+  return flags.filter((f) => f.code === "safety_or_specialist" || f.code === "field_check");
 }

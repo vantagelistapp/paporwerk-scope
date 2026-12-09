@@ -23,7 +23,7 @@ export async function usageThisMonth(orgId: string) {
   return { ops: r?.ops ?? 0, micros: r?.micros ?? 0 };
 }
 
-async function globalSpendThisMonth() {
+export async function globalSpendThisMonth() {
   const [r] = await db
     .select({ micros: sql<number>`coalesce(sum(${aiUsage.costMicros}), 0)`.mapWith(Number) })
     .from(aiUsage)
@@ -31,11 +31,23 @@ async function globalSpendThisMonth() {
   return r?.micros ?? 0;
 }
 
-export interface MeterSpec {
+export interface MeterSpec<T = unknown> {
   provider: { id: string; paid: boolean };
-  operation: "transcribe" | "extract" | "describe_photo";
+  operation: "transcribe" | "extract" | "describe_photo" | "draft";
   estimateMicros: number;
   units?: string;
+  /** Actual cost from the provider's usage report; the estimate is recorded when this returns null. */
+  actualMicros?: (out: T) => number | null | undefined;
+}
+
+/**
+ * Effective paid-AI spend ceiling for an org this month (micro-USD): the org's own cap, never above
+ * the plan's cap. The global ceiling (AI_GLOBAL_MONTHLY_LIMIT_MICROS) is enforced separately.
+ */
+export async function orgSpendCap(ctx: Pick<OrgContext, "orgId" | "plan">): Promise<{ orgCap: number; planCap: number; globalCap: number }> {
+  const plan = planFor(ctx.plan);
+  const [org] = await db.select({ lim: organizations.aiMonthlyLimitMicros }).from(organizations).where(eq(organizations.id, ctx.orgId));
+  return { orgCap: Math.min(org?.lim ?? plan.aiSpendMicrosMonthly, plan.aiSpendMicrosMonthly), planCap: plan.aiSpendMicrosMonthly, globalCap: env().AI_GLOBAL_MONTHLY_LIMIT_MICROS };
 }
 
 /**
@@ -45,7 +57,7 @@ export interface MeterSpec {
  *     AI_GLOBAL_MONTHLY_LIMIT_MICROS (default 0 → paid AI effectively disabled).
  * Records usage (ok / blocked / failed).
  */
-export async function metered<T>(ctx: OrgContext, spec: MeterSpec, fn: () => Promise<T>): Promise<T> {
+export async function metered<T>(ctx: OrgContext, spec: MeterSpec<T>, fn: () => Promise<T>): Promise<T> {
   const plan = planFor(ctx.plan);
   const used = await usageThisMonth(ctx.orgId);
   const record = (status: "ok" | "blocked" | "failed", cost: number) =>
@@ -59,9 +71,7 @@ export async function metered<T>(ctx: OrgContext, spec: MeterSpec, fn: () => Pro
     throw limitReached(`Monthly processing limit reached (${plan.aiOpsMonthly} runs on the ${plan.name} plan).`);
   }
   if (spec.provider.paid) {
-    const [org] = await db.select({ lim: organizations.aiMonthlyLimitMicros }).from(organizations).where(eq(organizations.id, ctx.orgId));
-    const orgLimit = Math.min(org?.lim ?? plan.aiSpendMicrosMonthly, plan.aiSpendMicrosMonthly);
-    const globalLimit = env().AI_GLOBAL_MONTHLY_LIMIT_MICROS;
+    const { orgCap: orgLimit, globalCap: globalLimit } = await orgSpendCap(ctx);
     if (used.micros + spec.estimateMicros > orgLimit || (await globalSpendThisMonth()) + spec.estimateMicros > globalLimit) {
       await record("blocked", 0);
       throw limitReached("AI spending limit reached for this month. Deterministic processing is still available.");
@@ -69,7 +79,8 @@ export async function metered<T>(ctx: OrgContext, spec: MeterSpec, fn: () => Pro
   }
   try {
     const out = await fn();
-    await record("ok", spec.provider.paid ? spec.estimateMicros : 0);
+    const actual = spec.provider.paid ? spec.actualMicros?.(out) : 0;
+    await record("ok", spec.provider.paid ? (typeof actual === "number" && actual >= 0 ? actual : spec.estimateMicros) : 0);
     return out;
   } catch (e) {
     await record("failed", 0);

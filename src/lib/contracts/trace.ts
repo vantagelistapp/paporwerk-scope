@@ -6,7 +6,8 @@
 export type TraceRef =
   | { kind: "transcript"; transcriptId: string; start: number; end: number; quote: string }
   | { kind: "observation"; observationId: string; quote?: string }
-  | { kind: "photo"; photoId: string }
+  | { kind: "photo"; photoId: string; /** Drafted from this photo's text: the exact words used. */ quote?: string; field?: "caption" | "ai_description" }
+  | { kind: "project_notes"; projectId: string; start: number; end: number; quote: string }
   | { kind: "measurement"; measurementId: string }
   | { kind: "user_instruction"; userId: string; at: string; note?: string }
   | { kind: "template"; templateId: string; itemKey: string };
@@ -19,7 +20,8 @@ export type ReviewFlagCode =
   | "trade_uncertain"
   | "multiple_interpretations"
   | "safety_or_specialist" // possible structural / hazardous / mold language: requires qualified professional
-  | "low_confidence";
+  | "low_confidence"
+  | "field_check"; // drafted suggestion that must be verified on site before it is relied on
 
 export interface ReviewFlag {
   code: ReviewFlagCode;

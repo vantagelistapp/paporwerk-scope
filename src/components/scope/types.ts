@@ -71,7 +71,7 @@ export const CATEGORY_LABELS: Record<(typeof SCOPE_CATEGORIES)[number], string> 
   repair: "Repair", replace: "Replace", install: "Install", remove: "Remove", paint: "Paint", clean: "Clean", inspect: "Inspect / evaluate", maintain: "Maintain", other: "Other",
 };
 export const PRIORITY_LABELS: Record<string, string> = { low: "Low", normal: "Normal", high: "High", urgent: "Urgent" };
-export const ORIGIN_LABELS: Record<string, string> = { manual: "Added by you", template: "From template", rules: "From voice notes", ai: "From voice notes (AI)" };
+export const ORIGIN_LABELS: Record<string, string> = { manual: "Added by you", template: "From template", rules: "Drafted from your notes", ai: "Drafted by AI from your notes" };
 
 export function unitShort(u: string | null | undefined) {
   if (!u) return "";
@@ -91,4 +91,5 @@ export const FLAG_LABELS: Record<ReviewFlagCode, string> = {
   multiple_interpretations: "Ambiguous",
   safety_or_specialist: "Specialist review",
   low_confidence: "Low confidence",
+  field_check: "Field check",
 };

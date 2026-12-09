@@ -194,8 +194,9 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
     .from(scopeItems)
     .where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), co ? eq(scopeItems.changeOrderId, co.id) : isNull(scopeItems.changeOrderId)))
     .orderBy(asc(scopeItems.sortOrder), asc(scopeItems.createdAt), asc(scopeItems.id));
+  // Drafted suggestions ("Draft scope") stay out of documents until the user accepts them.
   const itemsFiltered = allItems.filter(
-    (i) => inArea(i.areaId) && (!walkthrough || (i.observationId !== null && obsInWalkthrough.has(i.observationId))),
+    (i) => !(i.draftRunId && !i.userConfirmedAt) && inArea(i.areaId) && (!walkthrough || (i.observationId !== null && obsInWalkthrough.has(i.observationId))),
   );
   const activeItems = itemsFiltered.filter((i) => i.status !== "excluded");
   const excludedItems = itemsFiltered.filter((i) => i.status === "excluded");
@@ -285,7 +286,9 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
         return `Observation: “${t.quote ?? o?.text ?? ""}”`;
       }
       case "photo":
-        return "Photo evidence";
+        return t.quote ? `Photo note: “${t.quote}”` : "Photo evidence";
+      case "project_notes":
+        return `Project notes: “${t.quote}”`;
       case "measurement": {
         const m = measById.get(t.measurementId);
         return m ? `Measurement: ${m.label} ${dec(m.value).toString()} ${m.unit}` : "Measurement";

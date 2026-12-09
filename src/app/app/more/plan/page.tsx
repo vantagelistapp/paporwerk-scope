@@ -8,6 +8,8 @@ import { projectLimitStatus } from "@/server/services/projects";
 import { listMembers } from "@/server/services/team";
 import { PLANS, PLAN_IDS, planFor, type PlanLimits } from "@/lib/plans";
 import { UsageMeter } from "@/components/settings/usage-meter";
+import { AiSpendMeter } from "@/components/settings/ai-spend-meter";
+import { draftingUsage } from "@/server/services/ai-drafting";
 
 export const metadata = { title: "Plan & usage" };
 
@@ -26,7 +28,7 @@ const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
 export default async function PlanPage() {
   const ctx = await requireCtx();
   const plan = planFor(ctx.plan);
-  const [usage, lim, members] = await Promise.all([usageThisMonth(ctx.orgId), projectLimitStatus(ctx), listMembers(ctx)]);
+  const [usage, lim, members, drafting] = await Promise.all([usageThisMonth(ctx.orgId), projectLimitStatus(ctx), listMembers(ctx), draftingUsage(ctx)]);
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="Plan & usage" back={{ href: "/app/more", label: "More" }} />
@@ -64,6 +66,13 @@ export default async function PlanPage() {
             <div className="tabular text-2xl font-semibold">{members.length}<span className="text-base font-normal text-muted"> / {plan.members}</span></div>
           </CardBody>
         </Card>
+      </div>
+
+      <div className="mt-4">
+        <AiSpendMeter runs={drafting.runs} aiRuns={drafting.aiRuns} spentMicros={drafting.spentMicros} capMicros={drafting.capMicros} />
+        <p className="mt-2 px-1 text-sm text-muted">
+          AI drafting settings and your monthly cap: <Link href="/app/more/ai" className="font-semibold text-brand underline-offset-2 hover:underline">More → AI drafting</Link>
+        </p>
       </div>
 
       <Section title="Compare plans" className="mt-8">

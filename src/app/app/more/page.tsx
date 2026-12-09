@@ -1,4 +1,4 @@
-import { Bell, Building2, CircleHelp, Download, Gauge, LayoutTemplate, Palette, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
+import { Bell, Building2, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { requireSession } from "@/server/auth/session";
 import { planFor } from "@/lib/plans";
@@ -22,6 +22,7 @@ export default async function MorePage() {
         { href: "/app/more/templates", label: "Templates", meta: "By trade", icon: LayoutTemplate },
         { href: "/app/more/team", label: "Team", meta: "Members & roles", icon: Users },
         { href: "/app/more/plan", label: "Plan & usage", meta: plan.name, icon: Gauge },
+        { href: "/app/more/ai", label: "AI drafting", meta: s.org.aiDraftingEnabled ? "On" : "Off", icon: Sparkles },
         { href: "/app/more/export", label: "Export data", icon: Download },
       ],
     },

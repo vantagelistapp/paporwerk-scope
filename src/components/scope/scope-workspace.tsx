@@ -45,9 +45,9 @@ const ORGANIZE_OPTIONS: { value: OrganizeBy; label: string }[] = [
 const tradeLabel = (t: string) => TRADE_LABELS[t as Trade] ?? t;
 
 export function ScopeWorkspace({
-  projectId, items, areas, organizeBy: initialOrganize, initialReviewOnly = false, templates, canEdit, canSaveTemplates, actions,
+  projectId, items, areas, organizeBy: initialOrganize, initialReviewOnly = false, templates, canEdit, canSaveTemplates, actions, pendingSuggestions = 0,
 }: {
-  projectId: string; initialReviewOnly?: boolean; items: ClientScopeItem[]; areas: { id: string; name: string }[]; organizeBy: OrganizeBy;
+  projectId: string; initialReviewOnly?: boolean; pendingSuggestions?: number; items: ClientScopeItem[]; areas: { id: string; name: string }[]; organizeBy: OrganizeBy;
   templates: TemplateOption[]; canEdit: boolean; canSaveTemplates: boolean; actions: ScopeActions;
 }) {
   const [organizeBy, setOrganize] = useState<OrganizeBy>(initialOrganize);
@@ -136,8 +136,12 @@ export function ScopeWorkspace({
       {items.length === 0 ? (
         <EmptyState
           icon={<ListChecks />}
-          title="No scope items yet"
-          body="Record a walkthrough on the Capture tab and items will be drafted from what you say, or add items yourself or from a trade template."
+          title={pendingSuggestions ? "No accepted items yet" : "No scope items yet"}
+          body={
+            pendingSuggestions
+              ? `Review the ${pendingSuggestions} drafted suggestion${pendingSuggestions === 1 ? "" : "s"} above — accepted items appear here.`
+              : "Record a walkthrough on the Capture tab and items will be drafted from what you say, or add items yourself or from a trade template."
+          }
           action={canEdit ? (
             <div className="flex flex-wrap justify-center gap-2">
               <LinkButton href={`/app/projects/${projectId}/capture`} variant="secondary"><Mic className="size-4" /> Capture</LinkButton>

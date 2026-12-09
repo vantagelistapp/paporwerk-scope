@@ -34,12 +34,16 @@ export function configuredExtractionProvider(): { provider: ExtractionProvider |
 }
 
 /**
- * Runs scope extraction for an org. Paid providers run through metered() and their output is
+ * Runs scope extraction for an org. Without an explicit `opts.provider` this is ALWAYS the free
+ * rules engine: automatic per-capture processing never spends money. Paid models run only through
+ * the explicit "Draft scope with AI" action (services/ai-drafting.ts), which shows a cost estimate
+ * first and checks the global kill switch, the org opt-in and both spend caps.
+ * With an explicit paid provider: Paid providers run through metered() and their output is
  * grounding-validated; on missing key, limit errors or provider failure we fall back to the
  * deterministic rules engine (which also counts as a processing run). `engine` records what ran.
  */
 export async function runExtraction(ctx: OrgContext, input: ExtractionInput, opts: { provider?: ExtractionProvider | null } = {}): Promise<ExtractionRun> {
-  const chosen = opts.provider !== undefined ? { provider: opts.provider, reason: null } : configuredExtractionProvider();
+  const chosen = { provider: opts.provider ?? null, reason: null as string | null };
   let fallbackReason = chosen.reason;
   if (chosen.provider && chosen.provider.paid) {
     const p = chosen.provider;
