@@ -1,7 +1,8 @@
 /**
  * Provisional commercial plans. ALL values are configuration — change here (or via
- * PLAN_OVERRIDES_JSON env) without code changes elsewhere. Live billing is disabled
- * unless BILLING_ENABLED=true AND a billing provider is wired (not yet implemented).
+ * PLAN_OVERRIDES_JSON env) without code changes elsewhere. Stripe billing (src/server/billing)
+ * is OFF unless BILLING_ENABLED=true and Stripe is configured; see docs/BILLING_SETUP.md.
+ * Stripe prices must match priceMonthlyUsd here (the marketing/plan pages show these numbers).
  */
 export const PLAN_IDS = ["free", "solo", "pro", "business"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];

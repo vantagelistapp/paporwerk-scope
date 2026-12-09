@@ -50,6 +50,7 @@ const schema = z.object({
     .transform((v) => v === "true" || v === "1"),
   /** Per-org cap on "Draft scope" runs per hour (free or paid). */
   AI_DRAFT_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(20),
+  /** Stripe billing master switch. Full billing config (keys, prices, live-key guard) lives in src/server/billing/core.ts. */
   BILLING_ENABLED: z
     .string()
     .optional()

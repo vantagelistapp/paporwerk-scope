@@ -66,9 +66,28 @@ export const organizations = pgTable("organizations", {
   aiMonthlyLimitMicros: bigint("ai_monthly_limit_micros", { mode: "number" }),
   /** Owner/admin opt-in for paid AI drafting. Also needs AI_DRAFTING_ENABLED + a provider key (global kill switch). */
   aiDraftingEnabled: boolean("ai_drafting_enabled").notNull().default(false),
+  /**
+   * Billing (Stripe, see src/server/billing). `plan` above stays the single enforced value;
+   * these columns record WHY it is what it is. planSource: "subscription" (kept in sync by
+   * webhooks) | "operator" (comped via scripts/set-plan.ts) | null (default free).
+   */
+  planSource: text("plan_source"),
+  stripeCustomerId: text("stripe_customer_id"),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  /** Plan the subscription pays for (may differ from `plan` after a past-due downgrade). */
+  subscriptionPlan: text("subscription_plan"),
+  /** trialing | active | past_due | unpaid | canceled | incomplete | incomplete_expired | paused */
+  subscriptionStatus: text("subscription_status"),
+  subscriptionInterval: text("subscription_interval"), // month | year
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  /** First failed payment of the current delinquency; features downgrade after the grace period. */
+  pastDueSince: timestamp("past_due_since", { withTimezone: true }),
+  /** Stripe `event.created` of the last applied subscription change (drops out-of-order events). */
+  subscriptionSyncedAt: timestamp("subscription_synced_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId)]);
 
 export const users = pgTable(
   "users",
@@ -931,3 +950,18 @@ export const rateLimits = pgTable("rate_limits", {
   count: integer("count").notNull().default(0),
   resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
 });
+
+/** Stripe webhook events already applied (idempotency). Stored in the same transaction as their effects. */
+export const billingEvents = pgTable(
+  "billing_events",
+  {
+    id: text("id").primaryKey(), // Stripe event id (evt_…)
+    type: text("type").notNull(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "set null" }),
+    /** applied | ignored (no matching org / not relevant) */
+    outcome: text("outcome").notNull().default("applied"),
+    stripeCreatedAt: timestamp("stripe_created_at", { withTimezone: true }),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("billing_events_org_idx").on(t.orgId, t.processedAt)],
+);

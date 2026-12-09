@@ -10,6 +10,7 @@ import { ipFromHeaders } from "./ip";
 import type { OrgContext } from "@/server/context";
 import type { Role } from "@/lib/contracts/domain";
 import type { PlanId } from "@/lib/plans";
+import { effectivePlanFor, enforceBillingGrace } from "@/server/billing";
 
 export const SESSION_COOKIE = "scope_session";
 const SESSION_DAYS = 30;
@@ -60,11 +61,17 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
   const r = rows[0];
   if (!r) return null;
   const role = r.m.role as Role;
+  // Past-due grace expired but no webhook/worker has downgraded yet: enforce Free now (never upgrades).
+  let plan = r.o.plan as PlanId;
+  if (plan !== "free" && effectivePlanFor(r.o) === "free") {
+    plan = "free";
+    await enforceBillingGrace(r.o.id).catch((e) => console.error("[billing] grace enforcement failed", e));
+  }
   return {
     user: { id: r.u.id, email: r.u.email, name: r.u.name, themePreference: r.u.themePreference },
-    org: r.o,
+    org: { ...r.o, plan },
     role,
-    ctx: { orgId: r.o.id, userId: r.u.id, role, plan: r.o.plan as PlanId, ip: await clientIp() },
+    ctx: { orgId: r.o.id, userId: r.u.id, role, plan, ip: await clientIp() },
   };
 });
 

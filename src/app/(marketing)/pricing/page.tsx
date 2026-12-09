@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { resolveBillingConfig } from "@/server/billing/core";
 import { Check, Info, Minus } from "lucide-react";
 import { buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -12,7 +14,7 @@ import { pageMeta } from "@/components/marketing/seo";
 export const metadata: Metadata = pageMeta(
   "/pricing",
   "Pricing",
-  "Free, Solo, Pro and Business plans for PAPORWERK Scope. Early access: paid plans are not yet billed and prices are provisional. Hard monthly caps on AI spending.",
+  "Free, Solo, Pro and Business plans for PAPORWERK Scope, with limits you can see and hard monthly caps on AI spending.",
 );
 
 const FEATURE_LABELS: Record<keyof PlanLimits["features"], string> = {
@@ -45,23 +47,28 @@ const PRICING_FAQ = [
   { q: "What happens when I reach my monthly processing limit?", a: "Automated processing pauses until the start of your next monthly period. You can keep capturing, add and edit items manually, and issue documents. Nothing is deleted, and you are never charged overage." },
   { q: "What is the AI spending cap?", a: "Where a paid AI provider is enabled, each plan has a fixed monthly ceiling on provider spend. When it is reached, paid processing stops for the rest of the period — it cannot run up a surprise bill. The Free plan uses only non-paid processing." },
   { q: "Is AI processing required?", a: "No. Scope works with built-in speech recognition (where your browser supports it) and a rules-based extractor. Paid AI providers, where enabled, improve accuracy on long or messy recordings." },
-  { q: "When will billing start?", a: "Not yet. During early access paid plans are not billed. Before billing begins, we will announce final prices in advance and you will choose whether to continue on a paid plan." },
-  { q: "Can I change plans or cancel?", a: "Yes. You can move between plans at any time. If you move to a plan with lower limits, existing projects remain readable and exportable." },
+  { q: "Can I change plans or cancel?", a: "Yes. You can move between plans at any time. If you move to a plan with lower limits, nothing is deleted: existing projects remain readable and exportable, and limits only apply to new work." },
 ];
+const FAQ_BILLING_OFF = { q: "When will billing start?", a: "Not yet. During early access paid plans are not billed. Before billing begins, we will announce final prices in advance and you will choose whether to continue on a paid plan." };
+const FAQ_BILLING_ON = { q: "How do payments work?", a: "Paid plans are billed monthly by card through Stripe. Owners and admins can upgrade, change card, download invoices or cancel from Settings → Plan & usage. If a payment fails, you keep your plan for a 7-day grace period while you update your card." };
 
-export default function PricingPage() {
+export default async function PricingPage() {
+  // Rendered per request so the billing notice matches the live BILLING_ENABLED setting.
+  await connection();
+  const billingOn = resolveBillingConfig(process.env).enabled;
+  const faq = [...PRICING_FAQ.slice(0, 4), billingOn ? FAQ_BILLING_ON : FAQ_BILLING_OFF, ...PRICING_FAQ.slice(4)];
   return (
     <>
       <PageIntro eyebrow="Pricing" title="Simple monthly plans, with limits you can see">
         <p>Start free and upgrade when Scope is saving you real hours.</p>
       </PageIntro>
 
-      <Container className="pt-10">
+      {!billingOn && <Container className="pt-10">
         <p role="note" className="flex items-start gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-4 text-[15px] text-text">
           <Info className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
           <span><strong className="font-semibold">Early access:</strong> paid plans are not yet billed — prices are provisional and may change.</span>
         </p>
-      </Container>
+      </Container>}
 
       <Container className="py-10 sm:py-14">
         <ul className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
@@ -79,7 +86,7 @@ export default function PricingPage() {
                   <span className="text-4xl font-semibold tracking-tight tabular">{price(p)}</span>
                   <span className="text-sm text-muted"> / month</span>
                 </p>
-                <p className="mt-1 text-xs text-muted">{p.priceMonthlyUsd === 0 ? "No card required" : "Provisional · not yet billed"}</p>
+                <p className="mt-1 text-xs text-muted">{p.priceMonthlyUsd === 0 ? "No card required" : billingOn ? "Billed monthly · cancel anytime" : "Provisional · not yet billed"}</p>
                 <ul className="mt-6 flex-1 space-y-2.5 text-[15px]">
                   {p.highlights.map((h) => (
                     <li key={h} className="flex gap-2.5"><Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />{h}</li>
@@ -122,7 +129,7 @@ export default function PricingPage() {
 
       <MSection id="pricing-faq" eyebrow="Usage & limits" title="Pricing questions">
         <dl className="grid gap-x-12 gap-y-8 md:grid-cols-2">
-          {PRICING_FAQ.map((f) => (
+          {faq.map((f) => (
             <div key={f.q}>
               <dt className="font-semibold">{f.q}</dt>
               <dd className="mt-2 leading-relaxed text-muted">{f.a}</dd>
