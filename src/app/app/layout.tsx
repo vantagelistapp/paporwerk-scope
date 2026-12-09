@@ -1,6 +1,8 @@
 import { requireSession } from "@/server/auth/session";
 import { BottomNav, SideNav } from "@/components/shell/nav";
 import { ServiceWorkerRegister } from "@/components/shell/sw-register";
+import { OfflineDeviceSync } from "@/components/offline/device-sync";
+import { canEdit } from "@/server/context";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const s = await requireSession();
@@ -13,6 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </div>
       <BottomNav />
       <ServiceWorkerRegister />
+      <OfflineDeviceSync userId={s.user.id} orgId={s.org.id} role={s.role} canCapture={canEdit(s.ctx)} />
     </div>
   );
 }

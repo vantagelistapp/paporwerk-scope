@@ -52,7 +52,7 @@ export type MeasurementInputT = z.input<typeof MeasurementInput>;
  * `evaluateFormula` and the user's raw inputs are preserved verbatim; otherwise the
  * direct value + unit (known UnitCode or a custom label) is stored.
  */
-export async function createMeasurement(ctx: OrgContext, projectId: string, input: MeasurementInputT): Promise<MeasurementRow> {
+export async function createMeasurement(ctx: OrgContext, projectId: string, input: MeasurementInputT, opts: { clientId?: string | null } = {}): Promise<MeasurementRow> {
   assertRole(ctx, "member");
   await owned(ctx, projects, projectId, "Project");
   const d = MeasurementInput.parse(input);
@@ -102,11 +102,86 @@ export async function createMeasurement(ctx: OrgContext, projectId: string, inpu
       source: d.source ?? (formula ? "derived" : "manual"),
       status: d.status,
       rawText: d.rawText,
+      clientId: opts.clientId ?? null,
       createdBy: ctx.userId,
     })
     .returning();
-  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit });
+  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}) });
   return row;
+}
+
+/* ─────────── offline queue capture (POST /api/capture/measurement) ─────────── */
+
+/** Client idempotency keys from the offline queue: UUIDs or other short url-safe tokens. */
+const QueueClientId = z.string().trim().min(8, "Invalid client id").max(100, "Invalid client id").regex(/^[A-Za-z0-9_-]+$/, "Invalid client id");
+
+export const QueuedMeasurementInput = z.object({
+  projectId: z.string().uuid("Invalid project"),
+  clientId: QueueClientId,
+  /** Current capture area (ignored when the measurement is applied to a scope item, like the capture screen). */
+  areaId: optId,
+  measurement: MeasurementInput,
+  applyTo: z
+    .object({ itemId: z.string().uuid("Invalid scope item"), wastePct: z.string().max(40).optional(), roundUpTo: z.string().max(40).optional() })
+    .nullable()
+    .optional(),
+});
+export type QueuedMeasurementInputT = z.input<typeof QueuedMeasurementInput>;
+
+export interface QueuedMeasurementResult {
+  measurement: MeasurementRow;
+  item: ScopeItemRow | null;
+  /** True when this clientId was already recorded (offline queue replay) — nothing new was written. */
+  duplicate: boolean;
+}
+
+function isUniqueViolation(e: unknown): boolean {
+  for (let cur: unknown = e, i = 0; cur && i < 4; i++) {
+    if (typeof cur === "object" && cur !== null && (cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+async function byClientId(ctx: OrgContext, clientId: string) {
+  const [hit] = await db.select().from(measurements).where(inOrg(ctx, measurements, eq(measurements.clientId, clientId))).limit(1);
+  return hit ?? null;
+}
+
+/**
+ * Records a measurement captured through the offline queue. Idempotent per (org, clientId),
+ * enforced by the `measurements_client_uq` unique index: a replay returns the existing row with
+ * `duplicate: true` and never re-applies it. Same validation, tenant and role rules as
+ * `createMeasurement`; an optional scope item is checked BEFORE the insert so a queued
+ * create+apply doesn't half-succeed.
+ */
+export async function captureQueuedMeasurement(ctx: OrgContext, input: QueuedMeasurementInputT): Promise<QueuedMeasurementResult> {
+  assertRole(ctx, "member");
+  const d = QueuedMeasurementInput.parse(input);
+  await owned(ctx, projects, d.projectId, "Project");
+  const hit = await byClientId(ctx, d.clientId);
+  if (hit) {
+    if (hit.projectId !== d.projectId) throw invalid("This measurement id was already used for a different project.");
+    return { measurement: hit, item: null, duplicate: true };
+  }
+  if (d.applyTo) {
+    const target = await owned(ctx, scopeItems, d.applyTo.itemId, "Scope item");
+    if (target.projectId !== d.projectId) throw notFound("Scope item");
+    await assertItemEditable(ctx, target);
+    ApplyMeasurementOptions.parse({ wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo });
+  }
+  let m: MeasurementRow;
+  try {
+    m = await createMeasurement(ctx, d.projectId, { ...d.measurement, areaId: d.applyTo ? null : d.areaId, scopeItemId: d.applyTo?.itemId ?? null }, { clientId: d.clientId });
+  } catch (e) {
+    if (isUniqueViolation(e)) {
+      const again = await byClientId(ctx, d.clientId);
+      if (again && again.projectId === d.projectId) return { measurement: again, item: null, duplicate: true };
+    }
+    throw e;
+  }
+  const item = d.applyTo ? await applyMeasurementToItem(ctx, m.id, d.applyTo.itemId, { wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo }) : null;
+  return { measurement: item ? { ...m, scopeItemId: item.id } : m, item, duplicate: false };
 }
 
 export async function listMeasurements(ctx: OrgContext, projectId: string, filter: { areaId?: string | null; scopeItemId?: string | null } = {}) {

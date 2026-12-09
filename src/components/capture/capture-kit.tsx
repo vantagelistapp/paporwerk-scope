@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { Check, Flag, Loader2, MapPin, Plus, X } from "lucide-react";
 import { Input } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { enqueueUpload, sendQueuedNow, type SendOutcome } from "@/lib/offline/queue";
+import { queueAndSend, type SendOutcome } from "@/lib/offline/queue";
 import { newClientId, uploadPhoto } from "@/components/photos/upload-client";
 import { addCaptureAreaAction, completeWalkthroughAction, startWalkthroughAction } from "@/app/app/projects/[id]/capture/actions";
 
@@ -79,20 +79,6 @@ export function useCaptureArea(projectId: string, initialAreas: AreaOpt[]) {
 }
 
 /* ─────────── upload path: offline queue first, direct POST as fallback ─────────── */
-async function postDirect(endpoint: string, fields: Record<string, string>, blob?: Blob, filename?: string): Promise<SendOutcome> {
-  const form = new FormData();
-  for (const [k, v] of Object.entries(fields)) form.append(k, v);
-  if (blob) form.append("file", blob, filename);
-  try {
-    const res = await fetch(endpoint, { method: "POST", body: form, credentials: "same-origin" });
-    const body = await res.json().catch(() => null);
-    if (res.ok || res.status === 409) return { state: "sent", status: res.status, body };
-    return { state: "rejected", status: res.status, error: (body as { error?: string } | null)?.error ?? `Upload failed (${res.status})` };
-  } catch {
-    return { state: "rejected", status: 0, error: "No connection, and this browser can't store captures offline. Try again when connected." };
-  }
-}
-
 export function useCaptureSubmit(projectId: string, walkthroughId: string | null) {
   return useCallback(
     async (kind: "audio" | "note", fields: Record<string, string>, blob?: Blob, filename?: string): Promise<SendOutcome> => {
@@ -100,14 +86,7 @@ export function useCaptureSubmit(projectId: string, walkthroughId: string | null
       const all: Record<string, string> = { ...fields, clientId: id, projectId };
       if (walkthroughId) all.walkthroughId = walkthroughId;
       const endpoint = kind === "audio" ? AUDIO_ENDPOINT : TEXT_ENDPOINT;
-      let queued = false;
-      try {
-        await enqueueUpload({ id, kind, endpoint, fields: all, blob: blob ?? null, filename, createdAt: Date.now() });
-        queued = true;
-      } catch {
-        queued = false;
-      }
-      return queued ? sendQueuedNow(id) : postDirect(endpoint, all, blob, filename);
+      return queueAndSend({ id, kind, endpoint, fields: all, blob: blob ?? null, filename });
     },
     [projectId, walkthroughId],
   );

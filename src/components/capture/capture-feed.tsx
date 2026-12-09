@@ -120,9 +120,10 @@ function QueuedCard({ q, onRetry, onDiscard }: { q: QueueItemSummary; onRetry: (
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">
-            {isNote ? "Typed note" : q.kind === "photo" ? "Photo" : "Voice capture"} · {q.sending ? "uploading…" : rejected ? "couldn’t upload" : "waiting to sync"}
+            {isNote ? "Typed note" : q.kind === "photo" ? "Photo" : q.kind === "measurement" ? "Measurement" : "Voice capture"} · {q.sending ? "uploading…" : rejected ? "couldn’t upload" : "waiting to sync"}
           </p>
           {isNote && q.fields.text ? <p className="mt-1 line-clamp-3 text-[15px] text-text">{q.fields.text}</p> : null}
+          {q.kind === "measurement" && q.fields.preview ? <p className="mt-1 text-[15px] text-text tabular">{q.fields.preview}</p> : null}
           {!isNote && q.fields.browserTranscript ? <p className="mt-1 line-clamp-3 text-[15px] text-text">{q.fields.browserTranscript}</p> : null}
           <p className={cn("mt-1 text-xs", rejected ? "text-danger" : "text-muted")}>
             {q.lastError ?? "Saved on this device. It uploads automatically when you’re back online."}

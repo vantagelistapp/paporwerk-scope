@@ -1,5 +1,11 @@
 # Shared contract changelog
 
+## 1.2.0 — 2026-12-09 (offline capture)
+- `measurements`: + `client_id` with unique index `measurements_client_uq (org_id, client_id)` — migration `0003_offline_measurements`.
+- New API routes: `POST /api/capture/measurement` (queue-idempotent), `GET /api/offline/bootstrap` (no-store). New static route `/offline/capture` (service-worker precached shell).
+- Offline queue items carry `queueUserId`/`queueOrgId`; every capture route (`/api/uploads/photo`, `/api/uploads/audio`, `/api/capture/text`, `/api/capture/measurement`) rejects a mismatch with the session (403) via `assertQueueOwner`.
+- `UploadKind` += `"measurement"`; pure queue rules in `src/lib/offline/queue-logic.ts`.
+
 ## 1.1.0 — 2026-12-05 (lane integration)
 - `transcripts`: + `walkthrough_id`, `area_id`, `client_id` (unique per org), `processing_status` (default `pending`), `processing_error`, `processed_at`, `processing_meta` (Lane D/E).
 - `scope_items`: + `is_credit boolean default false` — change-order credit lines, priced via `priceSignedDocument` (Lane H).

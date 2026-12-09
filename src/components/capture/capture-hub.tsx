@@ -55,7 +55,7 @@ export function CaptureHub(props: CaptureHubProps) {
 
   const onQueueResult = useCallback((r: UploadResult) => { if (r.fields.projectId === projectId) router.refresh(); }, [projectId, router]);
   const queue = useUploadQueue({ onResult: onQueueResult });
-  const queuedHere = useMemo(() => queue.items.filter((i) => i.fields.projectId === projectId && (i.kind === "audio" || i.kind === "note")), [queue.items, projectId]);
+  const queuedHere = useMemo(() => queue.items.filter((i) => i.fields.projectId === projectId && !i.held), [queue.items, projectId]);
 
   const submit = useCaptureSubmit(projectId, walkthroughId);
   const handleOutcome = useCallback(
@@ -200,6 +200,8 @@ export function CaptureHub(props: CaptureHubProps) {
             <SyncPill
               pending={queue.pending}
               rejected={queue.rejected}
+              held={queue.held}
+              ready={queue.ready}
               online={queue.online}
               flushing={queue.flushing}
               onFlush={() => void queue.flush()}

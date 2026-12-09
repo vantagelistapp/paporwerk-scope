@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { WifiOff } from "lucide-react";
+import { Camera, WifiOff } from "lucide-react";
+import { buttonClass } from "@/components/ui";
 import { Logo } from "@/components/brand/logo";
 import { RetryButton } from "./retry";
 
@@ -17,6 +18,10 @@ export default function OfflinePage() {
         This page needs a connection to load. Check your signal or Wi-Fi and try again.
       </p>
       <RetryButton />
+      <a href="/offline/capture" className={buttonClass("secondary", "lg", "mt-3")}>
+        <Camera className="size-5" /> Capture offline
+      </a>
+      <p className="mt-3 max-w-xs text-sm text-subtle">Photos, notes, voice and measurements are saved on this device and sync when you&apos;re back online.</p>
     </main>
   );
 }

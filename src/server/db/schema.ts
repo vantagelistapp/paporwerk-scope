@@ -510,10 +510,11 @@ export const measurements = pgTable(
     source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist
     status: text("status").notNull().default("confirmed"), // confirmed | approximate | needs_verification
     rawText: text("raw_text"),
+    clientId: text("client_id"), // idempotency key from the offline capture queue
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId)],
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId)],
 );
 
 export const estimates = pgTable(

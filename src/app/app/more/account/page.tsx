@@ -1,9 +1,8 @@
-import { LogOut } from "lucide-react";
-import { Button, Card, CardBody, CardHeader, PageHeader } from "@/components/ui";
+import { Card, CardBody, CardHeader, PageHeader } from "@/components/ui";
 import { requireSession } from "@/server/auth/session";
 import { userOrgs } from "@/server/services/accounts";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
-import { logoutAction } from "@/app/(auth)/actions";
+import { LogoutButton } from "@/components/offline/logout-button";
 import { NameForm, OrgSwitcher, PasswordForm, SetPasswordForm, SignInMethodsList } from "@/components/settings/account-forms";
 import { OAuthErrorBanner } from "@/components/auth/oauth-buttons";
 import { signInMethods } from "@/server/services/identities";
@@ -55,9 +54,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <CardBody><SetPasswordForm /></CardBody>
         </Card>
       )}
-      <form action={logoutAction}>
-        <Button type="submit" variant="secondary" size="lg" className="w-full sm:w-auto"><LogOut className="size-5" /> Log out</Button>
-      </form>
+      <LogoutButton />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { apiRoute, readFormDataLimited } from "@/server/auth/api";
 import { AppError, invalid } from "@/server/errors";
 import { env } from "@/server/env";
 import { photoUrls, uploadPhoto } from "@/server/services/photos";
+import { assertQueueOwner } from "@/server/services/offline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +27,7 @@ export const POST = apiRoute(async (req, ctx) => {
     const v = form.get(k);
     return typeof v === "string" ? v : null;
   };
+  assertQueueOwner(ctx, form);
   const files = form.getAll("file").filter((f): f is File => typeof f === "object" && f !== null && "arrayBuffer" in f);
   if (!files.length) throw invalid("No photo attached");
   if (files.length > MAX_FILES) throw invalid(`At most ${MAX_FILES} photos per upload`);

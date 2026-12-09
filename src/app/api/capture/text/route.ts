@@ -7,6 +7,7 @@ const MAX_BODY = 1024 * 1024;
 import type { OrgContext } from "@/server/context";
 import { invalid } from "@/server/errors";
 import { captureTypedNote } from "@/server/services/transcripts";
+import { assertQueueOwner } from "@/server/services/offline";
 
 export const runtime = "nodejs";
 
@@ -43,6 +44,7 @@ async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
     const fd = await readFormDataLimited(req, MAX_BODY, "Note is too long.");
     body = Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string"));
   }
+  assertQueueOwner(ctx, body);
   const pick = (k: string) => (typeof body[k] === "string" ? (body[k] as string) : null);
   const out = await captureTypedNote(ctx, {
     projectId: pick("projectId") ?? "",
