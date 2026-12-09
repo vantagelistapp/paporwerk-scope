@@ -1,4 +1,5 @@
 "use client";
+import { newRequestId } from "./use-template-items";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
@@ -51,9 +52,9 @@ export function TemplateEditor({ initial, canPrice, onSave, cancelHref }: {
     return n;
   });
   const add = () => {
-    let n = items.length + 1;
-    while (items.some((i) => i.key === `i${n}`)) n++;
-    const key = `i${n}`;
+    // Random keys: a removed item's key is never reused (scope items trace back to template keys).
+    let key = `i${newRequestId().slice(0, 8)}`;
+    while (items.some((i) => i.key === key)) key = `i${newRequestId().slice(0, 8)}`;
     setItems((l) => [...l, { key, proposedAction: "", trade, category: "repair", unit: null }]);
     setOpen(key);
   };

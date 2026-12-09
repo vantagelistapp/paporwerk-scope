@@ -1,16 +1,18 @@
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { makeTenant } from "../helpers/ctx";
 import { db } from "@/server/db";
-import { areas, memberships, scopeItems, templates, users } from "@/server/db/schema";
+import { areas, customers, memberships, projects, scopeItems, templates, users } from "@/server/db/schema";
 import { asCapture, type OrgContext } from "@/server/context";
 import type { Role } from "@/lib/contracts/domain";
-import { SYSTEM_TEMPLATES } from "@/lib/templates/system";
+import { CATALOGUE_VERSION, SYSTEM_TEMPLATES } from "@/lib/templates/system";
+import { syncSystemTemplates } from "@/server/db/system-templates";
+import { setUpNewProject } from "@/server/services/project-setup";
 import { createProject } from "@/server/services/projects";
 import {
   applyTemplate, createOrgTemplate, createTemplateFromItems, deleteOrgTemplate, duplicateTemplate, ensureSystemTemplates, getTemplate, listTemplates,
-  startProjectFromTemplate, updateOrgTemplate,
+  MAX_ORG_TEMPLATES, startProjectFromTemplate, updateOrgTemplate,
 } from "@/server/services/templates";
 
 async function joinAs(owner: OrgContext, role: Role): Promise<OrgContext> {
@@ -19,7 +21,7 @@ async function joinAs(owner: OrgContext, role: Role): Promise<OrgContext> {
   await db.insert(memberships).values({ orgId: owner.orgId, userId: u.id, role });
   return { orgId: owner.orgId, userId: u.id, role, plan: owner.plan };
 }
-const sys = async (ctx: OrgContext, key: string) => (await listTemplates(ctx)).system.find((t) => t.systemKey === key)!;
+const sys = async (ctx: OrgContext, key: string) => getTemplate(ctx, (await listTemplates(ctx)).system.find((t) => t.systemKey === key)!.id);
 const itemsOf = (projectId: string) => db.select().from(scopeItems).where(eq(scopeItems.projectId, projectId)).orderBy(scopeItems.sortOrder);
 
 describe("template library", () => {
@@ -149,11 +151,9 @@ describe("template library", () => {
     expect(hang.quantity).toBeNull();
     expect(nopr.pricingEnabled).toBe(false);
 
-    // Field tech: no prices in any template view, and can't apply / edit
-    const techView = await getTemplate(tech, t.id);
-    expect(techView.hasPricing).toBe(false);
-    expect(JSON.stringify(techView.items)).not.toMatch(/UnitCost|0\.65|1\.10/);
-    expect(JSON.stringify((await listTemplates(tech)).org)).not.toMatch(/UnitCost/);
+    // Field tech: never loads templates (templates.view), can't apply / edit
+    await expect(getTemplate(tech, t.id)).rejects.toThrow(/permission/i);
+    await expect(listTemplates(tech)).rejects.toThrow(/permission/i);
     await expect(applyTemplate(tech, p.id, t.id, ["hang"])).rejects.toThrow(/permission|forbidden|not allowed/i);
     await expect(applyTemplate(asCapture(tech), p.id, t.id, ["hang"])).rejects.toThrow();
     await expect(updateOrgTemplate(tech, t.id, { name: "x" })).rejects.toThrow();
@@ -212,5 +212,114 @@ describe("template library", () => {
     const [fixed] = await db.select().from(templates).where(eq(templates.id, drywall.id));
     expect(fixed.name).toBe(SYSTEM_TEMPLATES.find((t) => t.systemKey === "drywall")!.name);
     expect((fixed.items as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it("versioned catalogue: no rewrite when current, never rolls back a newer version, upgrades older rows", async () => {
+    await ensureSystemTemplates(true);
+    const key = "gutters";
+    const [before] = await db.select().from(templates).where(eq(templates.systemKey, key));
+    expect(before.catalogueVersion).toBe(CATALOGUE_VERSION);
+    // jsonb readback has a different key order than the source: must still count as unchanged
+    const r1 = await syncSystemTemplates(db);
+    expect(r1.written).toEqual([]);
+    const [same] = await db.select().from(templates).where(eq(templates.systemKey, key));
+    expect(same.updatedAt.getTime()).toBe(before.updatedAt.getTime());
+    try {
+      // A newer build wrote this row: this (older) build must leave it alone
+      await db.update(templates).set({ catalogueVersion: CATALOGUE_VERSION + 1, name: "From the future" }).where(eq(templates.id, before.id));
+      const r2 = await syncSystemTemplates(db);
+      expect(r2.newer).toContain(key);
+      expect((await db.select().from(templates).where(eq(templates.id, before.id)))[0].name).toBe("From the future");
+      // Row from before versioning (null) or an older version is upgraded in place
+      await db.update(templates).set({ catalogueVersion: null, name: "Old name" }).where(eq(templates.id, before.id));
+      await ensureSystemTemplates(true);
+      const [up] = await db.select().from(templates).where(eq(templates.id, before.id));
+      expect(up.name).toBe(before.name);
+      expect(up.catalogueVersion).toBe(CATALOGUE_VERSION);
+    } finally {
+      await db.update(templates).set({ catalogueVersion: CATALOGUE_VERSION, name: before.name, items: before.items }).where(eq(templates.id, before.id));
+    }
+  });
+
+  it("library lists send summaries only; full items load per template", async () => {
+    const ctx = await makeTenant({ plan: "business" });
+    await createOrgTemplate(ctx, { name: "Summ", trade: "general", items: [{ key: "a", proposedAction: "Seal the widget", trade: "general", category: "other", unit: null, materialUnitCost: "5" }] });
+    const lib = await listTemplates(ctx);
+    for (const t of [...lib.system, ...lib.org]) expect(t).not.toHaveProperty("items");
+    const own = lib.org[0];
+    expect(own).toMatchObject({ itemCount: 1, hasPricing: true });
+    expect(own.searchText).toContain("Seal the widget");
+    expect(lib.system.find((t) => t.systemKey === "roofing")!.itemCount).toBe(SYSTEM_TEMPLATES.find((t) => t.systemKey === "roofing")!.items.length);
+    expect((await getTemplate(ctx, own.id)).items[0].materialUnitCost).toBe("5");
+  });
+
+  it("caps company templates per org (create, from items, duplicate)", async () => {
+    const ctx = await makeTenant({ plan: "business" });
+    const item = { key: "a", proposedAction: "Do the thing", trade: "general" as const, category: "other" as const, unit: null };
+    await db.insert(templates).values(Array.from({ length: MAX_ORG_TEMPLATES - 1 }, (_, i) => ({ orgId: ctx.orgId, name: `T${i}`, trade: "general", items: [item] })));
+    const last = await createOrgTemplate(ctx, { name: "Last one", trade: "general", items: [item] });
+    await expect(createOrgTemplate(ctx, { name: "Over", trade: "general", items: [item] })).rejects.toThrow(/up to 200/);
+    await expect(duplicateTemplate(ctx, last.id)).rejects.toThrow(/up to 200/);
+    const p = await createProject(ctx, { name: "Cap" });
+    const [si] = await db.insert(scopeItems).values({ orgId: ctx.orgId, projectId: p.id, proposedAction: "Patch wall" }).returning();
+    await expect(createTemplateFromItems(ctx, { name: "Over", trade: "general", scopeItemIds: [si.id] })).rejects.toThrow(/up to 200/);
+    // concurrent creates can't overshoot the cap
+    await deleteOrgTemplate(ctx, last.id);
+    const results = await Promise.allSettled([1, 2, 3].map((n) => createOrgTemplate(ctx, { name: `Race ${n}`, trade: "general", items: [item] })));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const [{ n }] = await db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(templates).where(eq(templates.orgId, ctx.orgId));
+    expect(n).toBe(MAX_ORG_TEMPLATES);
+  });
+
+  it("concurrent applies get distinct sort orders; a repeated request id adds nothing", async () => {
+    const ctx = await makeTenant({ plan: "pro" });
+    const p = await createProject(ctx, { name: "Race" });
+    const roof = await sys(ctx, "roofing");
+    const keys = roof.items.slice(0, 3).map((i) => i.key);
+    await Promise.all([1, 2, 3].map(() => applyTemplate(ctx, p.id, roof.id, keys)));
+    const orders = (await itemsOf(p.id)).map((r) => r.sortOrder);
+    expect(orders).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const requestId = randomUUID();
+    const [a, b] = await Promise.all([applyTemplate(ctx, p.id, roof.id, keys, null, { requestId }), applyTemplate(ctx, p.id, roof.id, keys, null, { requestId })]);
+    expect(a).toEqual(b);
+    expect(await itemsOf(p.id)).toHaveLength(12);
+    // unknown keys are dropped; only unknown → not found
+    expect(await applyTemplate(ctx, p.id, roof.id, [keys[0], "gone"])).toHaveLength(1);
+  });
+
+  it("new project + template is atomic, validated up front and idempotent per request id", async () => {
+    const ctx = await makeTenant({ plan: "pro" });
+    const kitchen = await sys(ctx, "kitchen_remodel");
+    const tag = randomUUID().slice(0, 8);
+    const projectCount = async () => (await db.select().from(projects).where(eq(projects.orgId, ctx.orgId))).length;
+    const customerNamed = async (name: string) => db.select().from(customers).where(and(eq(customers.orgId, ctx.orgId), eq(customers.name, name)));
+
+    // Invalid template choice: nothing is created
+    await expect(setUpNewProject(ctx, { newCustomer: { name: `C1 ${tag}` }, project: { name: "X" }, template: { templateId: kitchen.id, itemKeys: ["nope"] } })).rejects.toThrow(/not found/i);
+    await expect(setUpNewProject(ctx, { newCustomer: { name: `C1 ${tag}` }, project: { name: "X" }, template: { templateId: randomUUID(), itemKeys: ["x"] } })).rejects.toThrow(/not found/i);
+    expect(await customerNamed(`C1 ${tag}`)).toHaveLength(0);
+    // A failure after the customer was created rolls the customer back too
+    await expect(setUpNewProject(ctx, { newCustomer: { name: `C2 ${tag}` }, propertyId: randomUUID(), project: { name: "X" } })).rejects.toThrow(/not found/i);
+    expect(await customerNamed(`C2 ${tag}`)).toHaveLength(0);
+    expect(await projectCount()).toBe(0);
+
+    // Success: everything at once; a resubmit with the same request id returns the same project
+    const requestId = randomUUID();
+    const input = {
+      requestId, newCustomer: { name: `C3 ${tag}` }, newProperty: { name: "12 Elm St" }, project: { name: "Kitchen" },
+      template: { templateId: kitchen.id, itemKeys: [kitchen.items[0].key, kitchen.items[1].key, "removed-since"], areaName: "Kitchen" },
+    };
+    const [r1, r2] = await Promise.all([setUpNewProject(ctx, input), setUpNewProject(ctx, input)]);
+    expect(r1.project.id).toBe(r2.project.id);
+    expect([r1.replayed, r2.replayed].sort()).toEqual([false, true]);
+    expect(await projectCount()).toBe(1);
+    expect(await customerNamed(`C3 ${tag}`)).toHaveLength(1);
+    const rows = await itemsOf(r1.project.id);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.areaId)).toBe(true);
+    // Another org can't replay or see it
+    const other = await makeTenant({ plan: "pro" });
+    const r3 = await setUpNewProject(other, { requestId, project: { name: "Other" } });
+    expect(r3.project.id).not.toBe(r1.project.id);
   });
 });

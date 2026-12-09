@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/server/db";
+import { db, type DbOrTx } from "@/server/db";
 import { areas, auditEvents, customers, documents, photos, projects, properties, users, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { assertRole, can } from "@/server/context";
@@ -23,11 +23,11 @@ export const CustomerInput = z.object({
 export async function listCustomers(ctx: OrgContext, q?: string) {
   return db.select().from(customers).where(inOrg(ctx, customers, q ? or(ilike(customers.name, `%${q}%`), ilike(customers.company, `%${q}%`)) : undefined)).orderBy(asc(customers.name)).limit(200);
 }
-export async function createCustomer(ctx: OrgContext, input: z.input<typeof CustomerInput>) {
+export async function createCustomer(ctx: OrgContext, input: z.input<typeof CustomerInput>, tx: DbOrTx = db) {
   assertRole(ctx, "member");
   const d = CustomerInput.parse(input);
-  const [c] = await db.insert(customers).values({ ...d, orgId: ctx.orgId }).returning();
-  await audit(ctx, "customer.create", { type: "customer", id: c.id });
+  const [c] = await tx.insert(customers).values({ ...d, orgId: ctx.orgId }).returning();
+  await audit(ctx, "customer.create", { type: "customer", id: c.id }, undefined, tx);
   return c;
 }
 export async function updateCustomer(ctx: OrgContext, id: string, input: z.input<typeof CustomerInput>) {
@@ -61,12 +61,12 @@ export async function getProperty(ctx: OrgContext, id: string) {
   const customer = await ownedOrNull(ctx, customers, p.customerId);
   return { property: p, projects: projs, customer };
 }
-export async function createProperty(ctx: OrgContext, input: z.input<typeof PropertyInput>) {
+export async function createProperty(ctx: OrgContext, input: z.input<typeof PropertyInput>, tx: DbOrTx = db) {
   assertRole(ctx, "member");
   const d = PropertyInput.parse(input);
-  await ownedOrNull(ctx, customers, d.customerId, "Customer");
-  const [p] = await db.insert(properties).values({ ...d, orgId: ctx.orgId }).returning();
-  await audit(ctx, "property.create", { type: "property", id: p.id });
+  await ownedOrNull(ctx, customers, d.customerId, "Customer", tx);
+  const [p] = await tx.insert(properties).values({ ...d, orgId: ctx.orgId }).returning();
+  await audit(ctx, "property.create", { type: "property", id: p.id }, undefined, tx);
   return p;
 }
 export async function updateProperty(ctx: OrgContext, id: string, input: z.input<typeof PropertyInput>) {
@@ -92,27 +92,32 @@ export const ProjectInput = z.object({
 /** Update schema: no defaults, so omitted fields are left untouched (zod 4 applies defaults inside partial). */
 const ProjectUpdateInput = ProjectInput.extend({ mode: z.enum(PROJECT_MODES) }).partial();
 
-export async function activeProjectCount(ctx: OrgContext) {
-  const [r] = await db.select({ n: count() }).from(projects).where(inOrg(ctx, projects, eq(projects.status, "active")));
+export async function activeProjectCount(ctx: OrgContext, tx: DbOrTx = db) {
+  const [r] = await tx.select({ n: count() }).from(projects).where(inOrg(ctx, projects, eq(projects.status, "active")));
   return r.n;
 }
 
-export async function createProject(ctx: OrgContext, input: z.input<typeof ProjectInput>) {
+/**
+ * `opts.tx` runs everything inside the caller's transaction (savepoint); `opts.auditMeta` is merged
+ * into the project.create audit event (e.g. a client request id for idempotent creation).
+ */
+export async function createProject(ctx: OrgContext, input: z.input<typeof ProjectInput>, opts: { tx?: DbOrTx; auditMeta?: Record<string, unknown> } = {}) {
   assertRole(ctx, "member");
   const d = ProjectInput.parse(input);
   const plan = planFor(ctx.plan);
-  if (plan.activeProjects !== null && (await activeProjectCount(ctx)) >= plan.activeProjects)
+  const outer = opts.tx ?? db;
+  if (plan.activeProjects !== null && (await activeProjectCount(ctx, outer)) >= plan.activeProjects)
     throw limitReached(`The ${plan.name} plan includes ${plan.activeProjects} active projects. Complete or archive one, or upgrade.`);
-  const prop = await ownedOrNull(ctx, properties, d.propertyId, "Property");
-  await ownedOrNull(ctx, customers, d.customerId, "Customer");
-  return db.transaction(async (tx) => {
+  const prop = await ownedOrNull(ctx, properties, d.propertyId, "Property", outer);
+  await ownedOrNull(ctx, customers, d.customerId, "Customer", outer);
+  return outer.transaction(async (tx) => {
     const n = await nextCounter(tx, ctx.orgId, "project");
     const ref = `P-${new Date().getFullYear()}-${String(n).padStart(4, "0")}`;
     const [p] = await tx
       .insert(projects)
       .values({ ...d, customerId: d.customerId ?? prop?.customerId ?? null, orgId: ctx.orgId, referenceNumber: ref, createdBy: ctx.userId, status: "active" })
       .returning();
-    await audit(ctx, "project.create", { type: "project", id: p.id }, { mode: d.mode, projectId: p.id }, tx);
+    await audit(ctx, "project.create", { type: "project", id: p.id }, { ...opts.auditMeta, mode: d.mode, projectId: p.id }, tx);
     return p;
   });
 }
@@ -195,26 +200,26 @@ export async function setProjectCoverPhoto(ctx: OrgContext, projectId: string, p
   return p;
 }
 
-export async function touchProject(ctx: OrgContext, id: string) {
-  await db.update(projects).set({ updatedAt: new Date() }).where(inOrg(ctx, projects, eq(projects.id, id)));
+export async function touchProject(ctx: OrgContext, id: string, tx: DbOrTx = db) {
+  await tx.update(projects).set({ updatedAt: new Date() }).where(inOrg(ctx, projects, eq(projects.id, id)));
 }
 
 /* ─────────── Areas ─────────── */
 const normalizeAreaName = (s: string) => s.trim().replace(/\s+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-export async function createArea(ctx: OrgContext, projectId: string, input: { name: string; kind?: string; floor?: string | null }) {
+export async function createArea(ctx: OrgContext, projectId: string, input: { name: string; kind?: string; floor?: string | null }, tx: DbOrTx = db) {
   assertRole(ctx, "member");
-  await owned(ctx, projects, projectId, "Project");
+  await owned(ctx, projects, projectId, "Project", tx);
   const name = normalizeAreaName(z.string().min(1).max(120).parse(input.name));
-  const [{ n }] = await db.select({ n: count() }).from(areas).where(inOrg(ctx, areas, eq(areas.projectId, projectId)));
-  const [a] = await db.insert(areas).values({ orgId: ctx.orgId, projectId, name, kind: input.kind ?? "room", floor: input.floor ?? null, sortOrder: n }).returning();
-  await audit(ctx, "area.create", { type: "area", id: a.id }, { projectId, name });
+  const [{ n }] = await tx.select({ n: count() }).from(areas).where(inOrg(ctx, areas, eq(areas.projectId, projectId)));
+  const [a] = await tx.insert(areas).values({ orgId: ctx.orgId, projectId, name, kind: input.kind ?? "room", floor: input.floor ?? null, sortOrder: n }).returning();
+  await audit(ctx, "area.create", { type: "area", id: a.id }, { projectId, name }, tx);
   return a;
 }
 /** Find an area by case-insensitive name or create it — used by voice location recognition. */
-export async function findOrCreateArea(ctx: OrgContext, projectId: string, name: string) {
+export async function findOrCreateArea(ctx: OrgContext, projectId: string, name: string, tx: DbOrTx = db) {
   const norm = normalizeAreaName(name);
-  const [hit] = await db.select().from(areas).where(inOrg(ctx, areas, eq(areas.projectId, projectId), sql`lower(${areas.name}) = lower(${norm})`)).limit(1);
-  return hit ?? createArea(ctx, projectId, { name: norm, kind: /exterior|roof|yard|driveway|fence|deck|patio|garage|siding/i.test(norm) ? "exterior" : "room" });
+  const [hit] = await tx.select().from(areas).where(inOrg(ctx, areas, eq(areas.projectId, projectId), sql`lower(${areas.name}) = lower(${norm})`)).limit(1);
+  return hit ?? createArea(ctx, projectId, { name: norm, kind: /exterior|roof|yard|driveway|fence|deck|patio|garage|siding/i.test(norm) ? "exterior" : "room" }, tx);
 }
 export async function renameArea(ctx: OrgContext, id: string, name: string) {
   assertRole(ctx, "member");

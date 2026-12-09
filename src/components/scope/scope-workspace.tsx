@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowDown, BookmarkPlus, Lock, ArrowUp, Camera, Check, ChevronRight, Copy, LayoutTemplate, ListChecks, Mic, Plus, Trash2, X } from "lucide-react";
 import { Badge, Button, EmptyState, Field, FormError, Input, LinkButton, Select, Textarea } from "@/components/ui";
@@ -13,6 +13,7 @@ import type { ReviewFlagCode } from "@/lib/contracts/trace";
 import type { ClientTemplate } from "@/components/templates/types";
 import { TemplateLibrary } from "@/components/templates/library";
 import { TemplateItemPicker } from "@/components/templates/item-picker";
+import { newRequestId, useTemplateItems } from "@/components/templates/use-template-items";
 import { FLAG_LABELS, PRIORITY_LABELS, QTY_STATUS_META, SCOPE_STATUS_LABELS, formatQty, unitShort, type ClientScopeItem } from "./types";
 
 export type TemplateOption = ClientTemplate;
@@ -29,7 +30,7 @@ export interface ScopeActions {
   bulkConfirm: (ids: string[]) => R<number>;
   bulkDelete: (ids: string[]) => R<number>;
   reorder: (ids: string[]) => R;
-  applyTemplate: (templateId: string, itemKeys: string[], areaId: string | null) => R<number>;
+  applyTemplate: (templateId: string, itemKeys: string[], areaId: string | null, requestId: string) => R<number>;
   saveAsTemplate: (input: { name: string; trade: string; description?: string | null; scopeItemIds: string[] }) => R<string>;
 }
 
@@ -236,7 +237,7 @@ export function ScopeWorkspace({
       <AddItemSheet open={addOpen} onClose={() => setAddOpen(false)} areas={areas} pending={pending}
         onSubmit={(input) => run(() => actions.create(input), () => { setAddOpen(false); setNotice("Item added."); })} />
       <ApplyTemplateSheet initialId={startTpl} open={tplOpen} onClose={() => setTplOpen(false)} templates={templates} recentIds={recentTemplateIds} areas={areas} pending={pending}
-        onApply={(tid, keys, areaId) => run(() => actions.applyTemplate(tid, keys, areaId), (n) => { setTplOpen(false); if (startTpl) window.history.replaceState(null, "", window.location.pathname); setNotice(`Added ${n} item${n === 1 ? "" : "s"} from the template. Enter quantities where flagged.`); })} />
+        onApply={(tid, keys, areaId, requestId) => run(() => actions.applyTemplate(tid, keys, areaId, requestId), (n) => { setTplOpen(false); if (startTpl) window.history.replaceState(null, "", window.location.pathname); setNotice(`Added ${n} item${n === 1 ? "" : "s"} from the template. Enter quantities where flagged.`); })} />
       {saveTplOpen ? (
         <SaveTemplateSheet onClose={() => setSaveTplOpen(false)} items={items} initialSelected={liveSelected} pending={pending} planLocked={!canSaveTemplates}
           onSave={(name, trade, description, ids) => run(() => actions.saveAsTemplate({ name, trade, description, scopeItemIds: ids }), (tid) => { setSaveTplOpen(false); setNotice(<>Saved template “{name}”. <Link className="font-semibold underline underline-offset-2" href={`/app/more/templates/${tid}/edit`}>Edit it</Link></>); })} />
@@ -471,22 +472,41 @@ function AddItemSheet({ open, onClose, areas, pending, onSubmit }: {
 
 function ApplyTemplateSheet({ initialId, open, onClose, templates, recentIds, areas, pending, onApply }: {
   initialId: string; open: boolean; onClose: () => void; templates: TemplateOption[]; recentIds: string[]; areas: { id: string; name: string }[]; pending: boolean;
-  onApply: (templateId: string, keys: string[], areaId: string | null) => void;
+  onApply: (templateId: string, keys: string[], areaId: string | null, requestId: string) => void;
 }) {
   const [tid, setTid] = useState(initialId);
-  const [keys, setKeys] = useState<Set<string>>(() => new Set(templates.find((t) => t.id === initialId)?.items.map((i) => i.key) ?? []));
+  const [keys, setKeys] = useState<Set<string>>(new Set());
   const [areaId, setAreaId] = useState("");
+  // One nonce per opened template: a double tap replays the same apply instead of adding items twice.
+  const [requestId, setRequestId] = useState(() => newRequestId());
   const tpl = templates.find((t) => t.id === tid);
+  const loaded = useTemplateItems(tpl?.id, (items) => setKeys(new Set(items.map((i) => i.key))));
   const pick = (t: TemplateOption) => {
     setTid(t.id);
-    setKeys(new Set(t.items.map((i) => i.key)));
+    setKeys(new Set());
+    setRequestId(newRequestId());
   };
+  const submitted = useRef<string | null>(null);
+  const submit = () => {
+    if (!tpl || pending || submitted.current === requestId) return;
+    submitted.current = requestId;
+    onApply(tpl.id, [...keys], areaId || null, requestId);
+  };
+  useEffect(() => {
+    // A failed apply (or reopened sheet) may be retried with a fresh nonce.
+    if (!pending && submitted.current) {
+      submitted.current = null;
+      setRequestId(newRequestId());
+    }
+  }, [pending]);
   return (
     <Sheet open={open} onClose={onClose} title={tpl ? tpl.name : "Apply a template"} wide
       footer={tpl ? (
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => setTid("")}>Back</Button>
-          <Button className="flex-1" disabled={pending || keys.size === 0} onClick={() => onApply(tpl.id, [...keys], areaId || null)}>Add {keys.size} item{keys.size === 1 ? "" : "s"}</Button>
+          <Button className="flex-1" disabled={pending || !loaded.items || keys.size === 0} onClick={submit}>
+            {pending ? "Adding…" : `Add ${keys.size} item${keys.size === 1 ? "" : "s"}`}
+          </Button>
         </div>
       ) : null}>
       {!tpl ? (
@@ -500,8 +520,10 @@ function ApplyTemplateSheet({ initialId, open, onClose, templates, recentIds, ar
               {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </Field>
-          <TemplateItemPicker items={tpl.items} selected={keys} onChange={setKeys} />
-          <p className="text-sm text-muted">Quantities are never pre-filled — each measurable item is flagged so you enter what applies to this job.{tpl.hasPricing ? " Your default unit prices are copied to the items." : ""}</p>
+          {loaded.items ? <TemplateItemPicker items={loaded.items} selected={keys} onChange={setKeys} />
+            : loaded.error ? <p role="alert" className="text-sm text-danger">{loaded.error}</p>
+            : <p className="text-sm text-muted" aria-live="polite">Loading items…</p>}
+          <p className="text-sm text-muted">Quantities are never pre-filled — each measurable item is flagged so you enter what applies to this job.{loaded.hasPricing ? " Your default unit prices are copied to the items." : ""}</p>
         </div>
       )}
     </Sheet>

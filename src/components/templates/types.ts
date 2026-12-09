@@ -1,6 +1,9 @@
-import type { TemplateGroup, TemplateItem } from "@/lib/templates/system";
+import type { TemplateGroup } from "@/lib/templates/system";
 
-/** Serializable template for client components (dates as ISO strings). */
+/**
+ * Serializable library entry for client components (dates as ISO strings). Summaries only: the
+ * items of a template are loaded when it is opened (see useTemplateItems).
+ */
 export interface ClientTemplate {
   id: string;
   name: string;
@@ -8,17 +11,19 @@ export interface ClientTemplate {
   group: TemplateGroup;
   description: string | null;
   system: boolean;
-  items: TemplateItem[];
+  itemCount: number;
+  /** Item wording (truncated) for the library search. */
+  searchText: string;
   hasPricing: boolean;
   useCount: number;
   lastUsedAt: string | null;
 }
 
 export function toClientTemplate(t: {
-  id: string; name: string; trade: string; group: TemplateGroup; description: string | null; system: boolean; items: TemplateItem[]; hasPricing: boolean; useCount: number; lastUsedAt: Date | null;
+  id: string; name: string; trade: string; group: TemplateGroup; description: string | null; system: boolean; itemCount: number; searchText: string; hasPricing: boolean; useCount: number; lastUsedAt: Date | null;
 }): ClientTemplate {
   return {
-    id: t.id, name: t.name, trade: t.trade, group: t.group, description: t.description, system: t.system, items: t.items,
+    id: t.id, name: t.name, trade: t.trade, group: t.group, description: t.description, system: t.system, itemCount: t.itemCount, searchText: t.searchText,
     hasPricing: t.hasPricing, useCount: t.useCount, lastUsedAt: t.lastUsedAt ? t.lastUsedAt.toISOString() : null,
   };
 }

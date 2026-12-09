@@ -39,7 +39,7 @@ export function TemplateLibrary({ templates, recentIds = [], hrefPrefix, onSelec
   const needle = q.trim().toLowerCase();
   const matches = (t: ClientTemplate) =>
     !needle || t.name.toLowerCase().includes(needle) || groupLabel(t.group).toLowerCase().includes(needle) || (t.description ?? "").toLowerCase().includes(needle)
-    || t.items.some((i) => i.proposedAction.toLowerCase().includes(needle));
+    || t.searchText.toLowerCase().includes(needle);
 
   const sections: { key: string; title: string; items: ClientTemplate[] }[] = [];
   if (chip === "recent") sections.push({ key: "recent", title: "Recently used", items: recent.filter(matches) });
@@ -114,7 +114,7 @@ function TemplateRow({ t, href, onSelect }: { t: ClientTemplate; href?: string; 
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-semibold">{t.name}</span>
         <span className="block truncate text-sm text-muted">
-          {t.items.length} items · {t.system ? "Built-in" : "Your company"}
+          {t.itemCount} items · {t.system ? "Built-in" : "Your company"}
           {t.useCount ? ` · used ${t.useCount}×` : ""}
         </span>
       </span>

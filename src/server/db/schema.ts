@@ -734,6 +734,8 @@ export const templates = pgTable(
     systemKey: text("system_key"), // stable key for system templates
     /** Org templates duplicated from a system template: that template's key (library grouping). */
     sourceSystemKey: text("source_system_key"),
+    /** System templates: CATALOGUE_VERSION that last wrote this row (older builds never overwrite newer content). */
+    catalogueVersion: integer("catalogue_version"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

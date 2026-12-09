@@ -8,9 +8,11 @@ import {
   deleteOrgTemplate,
   deleteSavedPhrase,
   duplicateTemplate,
+  getTemplate,
   updateOrgTemplate,
   type PhraseKind,
 } from "@/server/services/templates";
+import type { TemplateItem } from "@/lib/templates/system";
 
 const reval = (id?: string) => {
   revalidatePath("/app/more/templates");
@@ -23,6 +25,14 @@ export type TemplateItemIn = {
   materialUnitCost?: string | null; laborUnitCost?: string | null;
 };
 export type TemplateIn = { name: string; trade: string; description?: string | null; items: TemplateItemIn[] };
+
+/** Full items of one template, loaded when it is opened in a picker (library lists carry summaries only). */
+export async function loadTemplateItemsAction(id: string): Promise<ActionResult<{ items: TemplateItem[]; hasPricing: boolean }>> {
+  return toResult(async () => {
+    const t = await getTemplate(await requireCtx(), id);
+    return { items: t.items, hasPricing: t.hasPricing };
+  });
+}
 
 export async function createTemplateAction(input: TemplateIn): Promise<ActionResult<string>> {
   return toResult(async () => {

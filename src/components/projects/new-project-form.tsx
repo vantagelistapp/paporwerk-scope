@@ -15,6 +15,7 @@ import { Sheet as WideSheet } from "@/components/pricing/sheet";
 import type { ClientTemplate } from "@/components/templates/types";
 import { TemplateLibrary } from "@/components/templates/library";
 import { TemplateItemPicker } from "@/components/templates/item-picker";
+import { newRequestId, useTemplateItems } from "@/components/templates/use-template-items";
 
 /** Friendly, contractor-facing names for the project modes (the mode semantics are unchanged). */
 export const PROJECT_TYPE_META: Record<ProjectMode, { label: string; icon: LucideIcon; blurb: string }> = {
@@ -47,10 +48,15 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
   /* Optional "Start from template": chosen template, picked item keys and an optional room/area. */
   const initialTpl = templates?.find((t) => t.id === defaultTemplateId) ?? null;
   const [tpl, setTpl] = useState<ClientTemplate | null>(initialTpl);
-  const [tplKeys, setTplKeys] = useState<Set<string>>(() => new Set(initialTpl?.items.map((i) => i.key) ?? []));
+  const [tplKeys, setTplKeys] = useState<Set<string>>(new Set());
   const [tplArea, setTplArea] = useState("");
   const [browsing, setBrowsing] = useState<ClientTemplate | null>(null); // template being previewed in the sheet
   const [browseKeys, setBrowseKeys] = useState<Set<string>>(new Set());
+  // Library lists carry summaries only: items load when a template is opened (or preselected via ?template=).
+  const initialItems = useTemplateItems(initialTpl?.id, (items) => setTplKeys((prev) => (prev.size ? prev : new Set(items.map((i) => i.key)))));
+  const browsed = useTemplateItems(browsing?.id, (items) => setBrowseKeys((prev) => (prev.size ? prev : new Set(items.map((i) => i.key)))));
+  // One nonce per form: a repeated submit returns the project already created instead of a second one.
+  const requestId = useRef<string | null>(null);
 
   /* Cover photo: previewed locally, uploaded after the project exists. */
   const [cover, setCover] = useState<{ file: File; url: string } | null>(null);
@@ -70,6 +76,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
 
   const [state, act, pending] = useActionState<CreateProjectResult | null, FormData>(async (_prev, fd) => {
     fd.set("hasCover", cover ? "1" : "");
+    fd.set("requestId", (requestId.current ??= newRequestId()));
     const r = await createProjectAction(null, fd);
     if (!r.ok || !r.data || !cover) return r;
     // Project exists: upload the cover photo, attach it, then continue.
@@ -84,6 +91,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
   const err = state && !state.ok ? state : null;
   const limitHit = (err && "limit" in err) || !!limitMessage;
   const busy = pending || (!!state?.ok && !!cover);
+  const tplLoading = !!tpl && tpl.id === initialTpl?.id && tplKeys.size === 0 && initialItems.loading;
   const fieldErr = err && "fieldErrors" in err ? err.fieldErrors : undefined;
 
   return (
@@ -173,7 +181,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       </Field>
 
       <div className="sticky bottom-[var(--nav-offset)] z-10 pt-1 lg:static">
-        <Button type="submit" size="xl" variant="primary" className="w-full" disabled={busy}>
+        <Button type="submit" size="xl" variant="primary" className="w-full" disabled={busy || tplLoading}>
           {busy ? <Loader2 className="size-5 animate-spin" /> : null}
           {busy ? coverStatus ?? "Creating…" : tpl && tplKeys.size ? `Create with ${tplKeys.size} item${tplKeys.size === 1 ? "" : "s"}` : "Create Project"}
         </Button>
@@ -184,7 +192,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       <input type="hidden" name="propertyChoice" value={propertyChoice} />
       <input type="hidden" name="customerChoice" value={customerChoice} />
       <input type="hidden" name="templateId" value={tpl && tplKeys.size ? tpl.id : ""} />
-      <input type="hidden" name="templateItems" value={tpl ? JSON.stringify(tpl.items.filter((i) => tplKeys.has(i.key)).map((i) => i.key)) : "[]"} />
+      <input type="hidden" name="templateItems" value={tpl ? JSON.stringify([...tplKeys]) : "[]"} />
       <input type="hidden" name="templateArea" value={tpl ? tplArea : ""} />
 
       {/* Start from template: pick trade → template → items */}
@@ -193,7 +201,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
           footer={browsing ? (
             <div className="flex gap-2">
               <Button type="button" variant="secondary" onClick={() => setBrowsing(null)}>Back</Button>
-              <Button type="button" className="flex-1" disabled={browseKeys.size === 0}
+              <Button type="button" className="flex-1" disabled={!browsed.items || browseKeys.size === 0}
                 onClick={() => { setTpl(browsing); setTplKeys(new Set(browseKeys)); setSheet(null); }}>
                 Use {browseKeys.size} item{browseKeys.size === 1 ? "" : "s"}
               </Button>
@@ -202,12 +210,14 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
           {browsing ? (
             <div className="space-y-3">
               {browsing.description ? <p className="text-sm text-muted">{browsing.description}</p> : null}
-              <TemplateItemPicker items={browsing.items} selected={browseKeys} onChange={setBrowseKeys} />
+              {browsed.items ? <TemplateItemPicker items={browsed.items} selected={browseKeys} onChange={setBrowseKeys} />
+                : browsed.error ? <p role="alert" className="text-sm text-danger">{browsed.error}</p>
+                : <p className="text-sm text-muted" aria-live="polite">Loading items…</p>}
               <p className="text-sm text-muted">Items start as drafts. Quantities are never pre-filled — you’ll be asked for each one.</p>
             </div>
           ) : (
             <TemplateLibrary templates={templates} recentIds={recentTemplateIds} compact
-              onSelect={(t) => { setBrowsing(t); setBrowseKeys(new Set(t.id === tpl?.id ? tplKeys : t.items.map((i) => i.key))); }} />
+              onSelect={(t) => { setBrowsing(t); setBrowseKeys(new Set(t.id === tpl?.id ? tplKeys : [])); }} />
           )}
         </WideSheet>
       ) : null}

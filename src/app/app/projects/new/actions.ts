@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import { AppError } from "@/server/errors";
-import { createCustomer, createProject, createProperty, projectLimitStatus, setProjectCoverPhoto } from "@/server/services/projects";
+import { projectLimitStatus, setProjectCoverPhoto } from "@/server/services/projects";
+import { setUpNewProject } from "@/server/services/project-setup";
 import type { ProjectMode } from "@/lib/contracts/domain";
-import { StartFromTemplateInput, getTemplate, startProjectFromTemplate } from "@/server/services/templates";
 
 /**
  * Without a cover photo the action redirects. With `hasCover=1` it returns the new project id and
@@ -32,8 +32,8 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
     const lim = await projectLimitStatus(ctx);
     if (!lim.allowed) throw new AppError("limit", `The ${lim.planName} plan includes ${lim.limit} active projects. Complete or archive a project, or change plans.`);
 
-    // Optional "Start from template": validated before anything is created.
-    let fromTemplate: ReturnType<typeof StartFromTemplateInput.parse> | null = null;
+    // Optional "Start from template": validated inside setUpNewProject before anything is created.
+    let template: { templateId: string; itemKeys: unknown; areaName: string } | null = null;
     if (s("templateId")) {
       let keys: unknown = [];
       try {
@@ -41,34 +41,32 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
       } catch {
         keys = [];
       }
-      fromTemplate = StartFromTemplateInput.parse({ templateId: s("templateId"), itemKeys: keys, areaName: s("templateArea") });
-      await getTemplate(ctx, fromTemplate.templateId);
+      template = { templateId: s("templateId"), itemKeys: keys, areaName: s("templateArea") };
     }
 
-    let customerId: string | null = null;
     const customerChoice = s("customerChoice");
-    if (customerChoice === "new") {
-      const c = await createCustomer(ctx, { name: s("customerName"), email: s("customerEmail"), phone: s("customerPhone") });
-      customerId = c.id;
-    } else if (customerChoice) customerId = customerChoice;
-
-    let propertyId: string | null = null;
     const propertyChoice = s("propertyChoice");
+    let newProperty: Parameters<typeof setUpNewProject>[1]["newProperty"] = null;
     if (propertyChoice === "new") {
       const address = s("propertyAddress");
       const name = s("propertyName") || address;
       if (!name) throw new AppError("invalid", "Enter a property name or address");
-      const p = await createProperty(ctx, { name, addressLine1: address, city: s("propertyCity"), region: s("propertyRegion"), postalCode: s("propertyPostal"), customerId });
-      propertyId = p.id;
-    } else if (propertyChoice) propertyId = propertyChoice;
-
-    const project = await createProject(ctx, { name: s("name"), mode: s("mode") as ProjectMode, propertyId, customerId, description: s("description"), notes: s("notes") });
-    projectId = project.id;
-    dest = `/app/projects/${project.id}/${DEST[project.mode as ProjectMode] ?? "capture"}`;
-    if (fromTemplate) {
-      await startProjectFromTemplate(ctx, project.id, fromTemplate);
-      dest = `/app/projects/${project.id}/scope`;
+      newProperty = { name, addressLine1: address, city: s("propertyCity"), region: s("propertyRegion"), postalCode: s("propertyPostal") };
     }
+
+    // Customer, property, project, room and template items are created in one transaction; the
+    // client nonce makes a repeated submit return the project it already created.
+    const { project } = await setUpNewProject(ctx, {
+      requestId: s("requestId") || null,
+      customerId: customerChoice && customerChoice !== "new" ? customerChoice : null,
+      newCustomer: customerChoice === "new" ? { name: s("customerName"), email: s("customerEmail"), phone: s("customerPhone") } : null,
+      propertyId: propertyChoice && propertyChoice !== "new" ? propertyChoice : null,
+      newProperty,
+      project: { name: s("name"), mode: s("mode") as ProjectMode, description: s("description"), notes: s("notes") },
+      template: template as Parameters<typeof setUpNewProject>[1]["template"],
+    });
+    projectId = project.id;
+    dest = template ? `/app/projects/${project.id}/scope` : `/app/projects/${project.id}/${DEST[project.mode as ProjectMode] ?? "capture"}`;
   } catch (e) {
     if (e instanceof AppError && e.code === "limit") return { ok: false, error: e.message, limit: true };
     return toResult(() => Promise.reject(e));

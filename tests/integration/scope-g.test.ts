@@ -224,10 +224,11 @@ describe("templates service", () => {
     expect(org).toHaveLength(0);
     expect(canCreate).toBe(true); // pro plan
     for (const t of system) {
-      expect(t.items.length).toBeGreaterThanOrEqual(6);
-      expect(t.items.length).toBeLessThanOrEqual(20);
+      expect(t.itemCount).toBeGreaterThanOrEqual(6);
+      expect(t.itemCount).toBeLessThanOrEqual(20);
+      expect(t).not.toHaveProperty("items"); // library lists are summaries
     }
-    const drywall = system.find((t) => t.systemKey === "drywall")!;
+    const drywall = await getTemplate(ctx, system.find((t) => t.systemKey === "drywall")!.id);
     const keys = drywall.items.slice(0, 3).map((i) => i.key);
     const ids = await applyTemplate(ctx, p, drywall.id, keys, area.id);
     expect(ids).toHaveLength(3);

@@ -140,9 +140,10 @@ export async function reorderScopeAction(projectId: string, orderedIds: string[]
   });
 }
 
-export async function applyTemplateAction(projectId: string, templateId: string, itemKeys: string[], areaId: string | null): Promise<ActionResult<number>> {
+/** `requestId`: client nonce per apply, so a double submit doesn't add the items twice. */
+export async function applyTemplateAction(projectId: string, templateId: string, itemKeys: string[], areaId: string | null, requestId?: string | null): Promise<ActionResult<number>> {
   return toResult(async () => {
-    const ids = await applyTemplate(await requireCtx(), projectId, templateId, itemKeys, areaId);
+    const ids = await applyTemplate(await requireCtx(), projectId, templateId, itemKeys, areaId, { requestId });
     reval(projectId);
     return ids.length;
   });
