@@ -1,6 +1,7 @@
 import { canEdit } from "@/server/context";
 import { listScopeItems } from "@/server/services/scope-items";
 import { listTemplates } from "@/server/services/templates";
+import { libraryList } from "@/components/templates/types";
 import { ORGANIZE_BY, type OrganizeBy } from "@/lib/contracts/domain";
 import { ScopeWorkspace, type ScopeActions } from "@/components/scope/scope-workspace";
 import { toClientScopeItem } from "@/components/scope/types";
@@ -30,11 +31,14 @@ import {
 
 export const metadata = { title: "Scope" };
 
-export default async function ScopePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ review?: string }> }) {
+export default async function ScopePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ review?: string; template?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const { ctx, project, areas } = await loadProject(id);
-  const [rows, tpl, draft] = await Promise.all([listScopeItems(ctx, id), listTemplates(ctx), draftPanelData(ctx, id)]);
+  const editable = canEdit(ctx);
+  // Templates are only offered to people who can add scope (estimator+); field techs never load them.
+  const [rows, tpl, draft] = await Promise.all([listScopeItems(ctx, id), editable ? listTemplates(ctx) : null, draftPanelData(ctx, id)]);
+  const lib = tpl ? libraryList(tpl) : { templates: [], recentIds: [] };
   const organizeBy: OrganizeBy = (ORGANIZE_BY as readonly string[]).includes(project.organizeBy) ? (project.organizeBy as OrganizeBy) : "area";
   const actions: ScopeActions = {
     setOrganizeBy: setOrganizeByAction.bind(null, id),
@@ -91,10 +95,13 @@ export default async function ScopePage({ params, searchParams }: { params: Prom
         areas={areas.map((a) => ({ id: a.id, name: a.name }))}
         organizeBy={organizeBy}
         initialReviewOnly={sp.review === "1"}
-        templates={[...tpl.org, ...tpl.system].map((t) => ({ id: t.id, name: t.name, trade: t.trade, description: t.description, system: t.system, items: t.items.map((i) => ({ key: i.key, proposedAction: i.proposedAction, trade: i.trade, unit: i.unit })) }))}
-        canEdit={canEdit(ctx)}
+        templates={lib.templates}
+        recentTemplateIds={lib.recentIds}
+        initialTemplateId={sp.template}
+        canEdit={editable}
         pendingSuggestions={pending.size}
-        canSaveTemplates={tpl.canCreate && canEdit(ctx)}
+        canSaveTemplates={!!tpl?.canCreate && !!tpl?.canEdit}
+        templatesPlanLocked={!!tpl && !tpl.canCreate && tpl.canEdit}
         actions={actions}
       />
     </div>

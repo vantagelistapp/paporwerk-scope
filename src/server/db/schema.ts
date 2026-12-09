@@ -720,11 +720,28 @@ export const templates = pgTable(
     description: text("description"),
     items: jsonb("items").notNull(), // TemplateItem[]
     systemKey: text("system_key"), // stable key for system templates
+    /** Org templates duplicated from a system template: that template's key (library grouping). */
+    sourceSystemKey: text("source_system_key"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   // Lane G (additive): one row per system template key (org templates have system_key = null)
   (t) => [index("templates_org_idx").on(t.orgId), uniqueIndex("templates_system_key_uq").on(t.systemKey)],
+);
+
+/** Per-org template usage (system templates are shared rows, so counts live here). */
+export const templateUsage = pgTable(
+  "template_usage",
+  {
+    orgId: orgRef(),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => templates.id, { onDelete: "cascade" }),
+    useCount: integer("use_count").notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.templateId] }), index("template_usage_recent_idx").on(t.orgId, t.lastUsedAt)],
 );
 
 export const savedPhrases = pgTable(

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowDown, ArrowUp, Camera, Check, ChevronRight, Copy, LayoutTemplate, ListChecks, Mic, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, BookmarkPlus, Lock, ArrowUp, Camera, Check, ChevronRight, Copy, LayoutTemplate, ListChecks, Mic, Plus, Trash2, X } from "lucide-react";
 import { Badge, Button, EmptyState, Field, FormError, Input, LinkButton, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { Segmented } from "@/components/pricing/fields";
@@ -10,16 +10,12 @@ import type { ActionResult } from "@/server/action";
 import { groupScopeItems } from "@/lib/scope/group";
 import { PRIORITIES, SCOPE_STATUSES, TRADES, TRADE_LABELS, UNITS, UNIT_LABELS, type OrganizeBy, type Trade } from "@/lib/contracts/domain";
 import type { ReviewFlagCode } from "@/lib/contracts/trace";
+import type { ClientTemplate } from "@/components/templates/types";
+import { TemplateLibrary } from "@/components/templates/library";
+import { TemplateItemPicker } from "@/components/templates/item-picker";
 import { FLAG_LABELS, PRIORITY_LABELS, QTY_STATUS_META, SCOPE_STATUS_LABELS, formatQty, unitShort, type ClientScopeItem } from "./types";
 
-export interface TemplateOption {
-  id: string;
-  name: string;
-  trade: string;
-  description: string | null;
-  system: boolean;
-  items: { key: string; proposedAction: string; trade: string; unit: string | null }[];
-}
+export type TemplateOption = ClientTemplate;
 type R<T = null> = Promise<ActionResult<T>>;
 export interface ScopeActions {
   setOrganizeBy: (by: OrganizeBy) => R;
@@ -45,18 +41,21 @@ const ORGANIZE_OPTIONS: { value: OrganizeBy; label: string }[] = [
 const tradeLabel = (t: string) => TRADE_LABELS[t as Trade] ?? t;
 
 export function ScopeWorkspace({
-  projectId, items, areas, organizeBy: initialOrganize, initialReviewOnly = false, templates, canEdit, canSaveTemplates, actions, pendingSuggestions = 0,
+  projectId, items, areas, organizeBy: initialOrganize, initialReviewOnly = false, templates, recentTemplateIds = [], initialTemplateId, canEdit, canSaveTemplates, templatesPlanLocked = false, actions, pendingSuggestions = 0,
 }: {
   projectId: string; initialReviewOnly?: boolean; pendingSuggestions?: number; items: ClientScopeItem[]; areas: { id: string; name: string }[]; organizeBy: OrganizeBy;
-  templates: TemplateOption[]; canEdit: boolean; canSaveTemplates: boolean; actions: ScopeActions;
+  templates: TemplateOption[]; recentTemplateIds?: string[]; /** Opens the apply sheet on this template (from the library's "Add to a project"). */ initialTemplateId?: string; canEdit: boolean; canSaveTemplates: boolean;
+  /** Editor whose plan doesn't include own templates: "Save as template" opens an upgrade note. */
+  templatesPlanLocked?: boolean; actions: ScopeActions;
 }) {
   const [organizeBy, setOrganize] = useState<OrganizeBy>(initialOrganize);
   const [reviewOnly, setReviewOnly] = useState(initialReviewOnly);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<React.ReactNode>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [tplOpen, setTplOpen] = useState(false);
+  const startTpl = canEdit && initialTemplateId && templates.some((t) => t.id === initialTemplateId) ? initialTemplateId : "";
+  const [tplOpen, setTplOpen] = useState(!!startTpl);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [pending, start] = useTransition();
 
@@ -118,6 +117,11 @@ export function ScopeWorkspace({
             <Button variant="secondary" onClick={() => setTplOpen(true)} className="flex-1 sm:flex-none">
               <LayoutTemplate className="size-4" /> Apply template
             </Button>
+            {(canSaveTemplates || templatesPlanLocked) && items.length > 0 ? (
+              <Button variant="secondary" onClick={() => setSaveTplOpen(true)} aria-label="Save as template" className="px-3 sm:px-4">
+                <BookmarkPlus className="size-4" /> <span className="hidden sm:inline">Save as template</span>
+              </Button>
+            ) : null}
             <Button onClick={() => setAddOpen(true)} className="flex-1 sm:flex-none">
               <Plus className="size-4" /> Add item
             </Button>
@@ -231,10 +235,12 @@ export function ScopeWorkspace({
 
       <AddItemSheet open={addOpen} onClose={() => setAddOpen(false)} areas={areas} pending={pending}
         onSubmit={(input) => run(() => actions.create(input), () => { setAddOpen(false); setNotice("Item added."); })} />
-      <ApplyTemplateSheet open={tplOpen} onClose={() => setTplOpen(false)} templates={templates} areas={areas} pending={pending}
-        onApply={(tid, keys, areaId) => run(() => actions.applyTemplate(tid, keys, areaId), (n) => { setTplOpen(false); setNotice(`Added ${n} item${n === 1 ? "" : "s"} from the template. Enter quantities where flagged.`); })} />
-      <SaveTemplateSheet open={saveTplOpen} onClose={() => setSaveTplOpen(false)} count={liveSelected.length} pending={pending}
-        onSave={(name, trade, description) => run(() => actions.saveAsTemplate({ name, trade, description, scopeItemIds: liveSelected }), () => { setSaveTplOpen(false); setNotice(`Saved template "${name}". Find it under More → Templates.`); })} />
+      <ApplyTemplateSheet initialId={startTpl} open={tplOpen} onClose={() => setTplOpen(false)} templates={templates} recentIds={recentTemplateIds} areas={areas} pending={pending}
+        onApply={(tid, keys, areaId) => run(() => actions.applyTemplate(tid, keys, areaId), (n) => { setTplOpen(false); if (startTpl) window.history.replaceState(null, "", window.location.pathname); setNotice(`Added ${n} item${n === 1 ? "" : "s"} from the template. Enter quantities where flagged.`); })} />
+      {saveTplOpen ? (
+        <SaveTemplateSheet onClose={() => setSaveTplOpen(false)} items={items} initialSelected={liveSelected} pending={pending} planLocked={!canSaveTemplates}
+          onSave={(name, trade, description, ids) => run(() => actions.saveAsTemplate({ name, trade, description, scopeItemIds: ids }), (tid) => { setSaveTplOpen(false); setNotice(<>Saved template “{name}”. <Link className="font-semibold underline underline-offset-2" href={`/app/more/templates/${tid}/edit`}>Edit it</Link></>); })} />
+      ) : null}
     </div>
   );
 }
@@ -463,17 +469,17 @@ function AddItemSheet({ open, onClose, areas, pending, onSubmit }: {
   );
 }
 
-function ApplyTemplateSheet({ open, onClose, templates, areas, pending, onApply }: {
-  open: boolean; onClose: () => void; templates: TemplateOption[]; areas: { id: string; name: string }[]; pending: boolean;
+function ApplyTemplateSheet({ initialId, open, onClose, templates, recentIds, areas, pending, onApply }: {
+  initialId: string; open: boolean; onClose: () => void; templates: TemplateOption[]; recentIds: string[]; areas: { id: string; name: string }[]; pending: boolean;
   onApply: (templateId: string, keys: string[], areaId: string | null) => void;
 }) {
-  const [tid, setTid] = useState("");
-  const [keys, setKeys] = useState<Set<string>>(new Set());
+  const [tid, setTid] = useState(initialId);
+  const [keys, setKeys] = useState<Set<string>>(() => new Set(templates.find((t) => t.id === initialId)?.items.map((i) => i.key) ?? []));
   const [areaId, setAreaId] = useState("");
   const tpl = templates.find((t) => t.id === tid);
-  const pick = (id: string) => {
-    setTid(id);
-    setKeys(new Set(templates.find((t) => t.id === id)?.items.map((i) => i.key) ?? []));
+  const pick = (t: TemplateOption) => {
+    setTid(t.id);
+    setKeys(new Set(t.items.map((i) => i.key)));
   };
   return (
     <Sheet open={open} onClose={onClose} title={tpl ? tpl.name : "Apply a template"} wide
@@ -484,72 +490,63 @@ function ApplyTemplateSheet({ open, onClose, templates, areas, pending, onApply 
         </div>
       ) : null}>
       {!tpl ? (
-        templates.length === 0 ? <p className="text-sm text-muted">No templates are available.</p> : (
-          <ul className="space-y-2">
-            {templates.map((t) => (
-              <li key={t.id}>
-                <button type="button" onClick={() => pick(t.id)} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-border px-4 py-3 text-left hover:bg-surface-2">
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{t.name}</span>
-                    <span className="block text-sm text-muted">{t.items.length} items · {t.system ? "Built-in" : "Your company"}</span>
-                  </span>
-                  <ChevronRight className="size-4 text-subtle" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )
+        templates.length === 0 ? <p className="text-sm text-muted">No templates are available.</p> : <TemplateLibrary templates={templates} recentIds={recentIds} onSelect={pick} compact />
       ) : (
         <div className="space-y-4">
           {tpl.description ? <p className="text-sm text-muted">{tpl.description}</p> : null}
-          <Field label="Add to area" htmlFor="tpl-area">
+          <Field label="Room or area" htmlFor="tpl-area" hint={areas.length ? undefined : "Add rooms on the Capture tab to assign items as you add them."}>
             <Select id="tpl-area" value={areaId} onChange={(e) => setAreaId(e.target.value)}>
-              <option value="">Unassigned</option>
+              <option value="">Unassigned — choose later</option>
               {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </Field>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted">Templates never include quantities or prices.</span>
-            <button type="button" className="min-h-11 px-2 font-medium text-brand" onClick={() => setKeys(keys.size === tpl.items.length ? new Set() : new Set(tpl.items.map((i) => i.key)))}>
-              {keys.size === tpl.items.length ? "Select none" : "Select all"}
-            </button>
-          </div>
-          <ul className="divide-y divide-border rounded-xl border border-border">
-            {tpl.items.map((i) => (
-              <li key={i.key}>
-                <label className="flex min-h-12 cursor-pointer items-start gap-3 px-4 py-3">
-                  <input type="checkbox" className="mt-0.5 size-5 accent-brand" checked={keys.has(i.key)}
-                    onChange={() => setKeys((s) => { const n = new Set(s); if (n.has(i.key)) n.delete(i.key); else n.add(i.key); return n; })} />
-                  <span className="min-w-0 flex-1 text-[15px]">
-                    {i.proposedAction}
-                    <span className="block text-xs text-muted">{tradeLabel(i.trade)}{i.unit ? ` · per ${unitShort(i.unit)}` : ""}</span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
+          <TemplateItemPicker items={tpl.items} selected={keys} onChange={setKeys} />
+          <p className="text-sm text-muted">Quantities are never pre-filled — each measurable item is flagged so you enter what applies to this job.{tpl.hasPricing ? " Your default unit prices are copied to the items." : ""}</p>
         </div>
       )}
     </Sheet>
   );
 }
 
-function SaveTemplateSheet({ open, onClose, count, pending, onSave }: { open: boolean; onClose: () => void; count: number; pending: boolean; onSave: (name: string, trade: Trade, description: string | null) => void }) {
+function SaveTemplateSheet({ onClose, items, initialSelected, pending, planLocked, onSave }: {
+  onClose: () => void; items: ClientScopeItem[]; initialSelected: string[]; pending: boolean; planLocked: boolean;
+  onSave: (name: string, trade: Trade, description: string | null, ids: string[]) => void;
+}) {
   const [name, setName] = useState("");
-  const [trade, setTrade] = useState<Trade>("general");
+  const [trade, setTrade] = useState<Trade>(() => {
+    const counts = new Map<string, number>();
+    for (const i of items) counts.set(i.trade, (counts.get(i.trade) ?? 0) + 1);
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return (TRADES as readonly string[]).includes(top ?? "") ? (top as Trade) : "general";
+  });
   const [desc, setDesc] = useState("");
+  const [sel, setSel] = useState<Set<string>>(() => new Set(initialSelected.length ? initialSelected : items.map((i) => i.id)));
+  if (planLocked) {
+    return (
+      <Sheet open onClose={onClose} title="Save as template">
+        <div className="space-y-4">
+          <p className="flex gap-2 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
+            <Lock className="mt-0.5 size-4 shrink-0" />
+            <span>Saving your own templates is part of the Pro and Business plans. Your current plan can still use every built-in trade template.</span>
+          </p>
+          <LinkButton href="/app/more/plan" className="w-full">Compare plans</LinkButton>
+        </div>
+      </Sheet>
+    );
+  }
   return (
-    <Sheet open={open} onClose={onClose} title="Save as template"
-      footer={<Button className="w-full" disabled={pending || !name.trim()} onClick={() => onSave(name.trim(), trade, desc.trim() || null)}>Save template</Button>}>
+    <Sheet open onClose={onClose} title="Save as template" wide
+      footer={<Button className="w-full" disabled={pending || !name.trim() || sel.size === 0} onClick={() => onSave(name.trim(), trade, desc.trim() || null, items.filter((i) => sel.has(i.id)).map((i) => i.id))}>Save template ({sel.size} item{sel.size === 1 ? "" : "s"})</Button>}>
       <div className="space-y-4">
-        <p className="text-sm text-muted">Saves the wording, trade, unit and notes of {count} selected item{count === 1 ? "" : "s"}. Quantities, locations and prices are not saved.</p>
-        <Field label="Template name" htmlFor="st-name"><Input id="st-name" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <p className="text-sm text-muted">Saves the wording, trade, unit and notes of the chosen items. Quantities, locations and prices are not saved.</p>
+        <Field label="Template name" htmlFor="st-name"><Input id="st-name" value={name} placeholder="e.g. Standard tear-off & reroof" onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Trade" htmlFor="st-trade">
           <Select id="st-trade" value={trade} onChange={(e) => setTrade(e.target.value as Trade)}>
             {TRADES.map((t) => <option key={t} value={t}>{TRADE_LABELS[t]}</option>)}
           </Select>
         </Field>
         <Field label="Description (optional)" htmlFor="st-desc"><Textarea id="st-desc" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+        <TemplateItemPicker items={items.map((i) => ({ key: i.id, proposedAction: i.proposedAction, trade: i.trade as Trade, category: "other", unit: i.unit }))} selected={sel} onChange={setSel} />
       </div>
     </Sheet>
   );

@@ -7,15 +7,24 @@ import {
   createOrgTemplate,
   deleteOrgTemplate,
   deleteSavedPhrase,
+  duplicateTemplate,
   updateOrgTemplate,
   type PhraseKind,
 } from "@/server/services/templates";
 
-const reval = () => revalidatePath("/app/more/templates");
+const reval = (id?: string) => {
+  revalidatePath("/app/more/templates");
+  if (id) revalidatePath(`/app/more/templates/${id}`);
+};
 /** Loosely typed from the client; validated by TemplateItemSchema in the service. */
-type ItemIn = { key: string; proposedAction: string; trade: string; category: string; unit: string | null; materialSpec?: string; laborDescription?: string; exclusions?: string; assumptions?: string };
+export type TemplateItemIn = {
+  key: string; proposedAction: string; trade: string; category: string; unit: string | null;
+  materialSpec?: string; laborDescription?: string; exclusions?: string; assumptions?: string; notes?: string;
+  materialUnitCost?: string | null; laborUnitCost?: string | null;
+};
+export type TemplateIn = { name: string; trade: string; description?: string | null; items: TemplateItemIn[] };
 
-export async function createTemplateAction(input: { name: string; trade: string; description?: string | null; items: ItemIn[] }): Promise<ActionResult<string>> {
+export async function createTemplateAction(input: TemplateIn): Promise<ActionResult<string>> {
   return toResult(async () => {
     const t = await createOrgTemplate(await requireCtx(), input as Parameters<typeof createOrgTemplate>[1]);
     reval();
@@ -23,18 +32,26 @@ export async function createTemplateAction(input: { name: string; trade: string;
   });
 }
 
-export async function updateTemplateAction(id: string, input: { name?: string; trade?: string; description?: string | null; items?: ItemIn[] }): Promise<ActionResult<null>> {
+export async function updateTemplateAction(id: string, input: Partial<TemplateIn>): Promise<ActionResult<string>> {
   return toResult(async () => {
     await updateOrgTemplate(await requireCtx(), id, input as Parameters<typeof updateOrgTemplate>[2]);
+    reval(id);
+    return id;
+  });
+}
+
+export async function duplicateTemplateAction(id: string): Promise<ActionResult<string>> {
+  return toResult(async () => {
+    const t = await duplicateTemplate(await requireCtx(), id);
     reval();
-    return null;
+    return t.id;
   });
 }
 
 export async function deleteTemplateAction(id: string): Promise<ActionResult<null>> {
   return toResult(async () => {
     await deleteOrgTemplate(await requireCtx(), id);
-    reval();
+    reval(id);
     return null;
   });
 }

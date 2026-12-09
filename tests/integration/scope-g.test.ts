@@ -1,3 +1,4 @@
+import { SYSTEM_TEMPLATES } from "@/lib/templates/system";
 import { describe, it, expect, beforeAll } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { makeTenant } from "../helpers/ctx";
@@ -214,17 +215,17 @@ describe("scope items service", () => {
 });
 
 describe("templates service", () => {
-  it("lists 15 system templates and applies chosen items as template-origin items with quantity flags", async () => {
+  it("lists every system template and applies chosen items as template-origin items with quantity flags", async () => {
     const ctx = await makeTenant();
     const p = (await createProject(ctx, { name: "Tpl" })).id;
     const area = await createArea(ctx, p, { name: "Hall bath" });
     const { system, org, canCreate } = await listTemplates(ctx);
-    expect(system).toHaveLength(15);
+    expect(system).toHaveLength(SYSTEM_TEMPLATES.length);
     expect(org).toHaveLength(0);
     expect(canCreate).toBe(true); // pro plan
     for (const t of system) {
       expect(t.items.length).toBeGreaterThanOrEqual(6);
-      expect(t.items.length).toBeLessThanOrEqual(15);
+      expect(t.items.length).toBeLessThanOrEqual(20);
     }
     const drywall = system.find((t) => t.systemKey === "drywall")!;
     const keys = drywall.items.slice(0, 3).map((i) => i.key);

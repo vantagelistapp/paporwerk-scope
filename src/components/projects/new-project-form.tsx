@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, Check, ChevronRight, ClipboardCheck, FilePlus2, Footprints, Hammer, ImagePlus, ListChecks, Loader2, MapPin, Plus, Trash2, User, type LucideIcon,
+  Camera, Check, ChevronRight, ClipboardCheck, FilePlus2, Footprints, Hammer, ImagePlus, LayoutTemplate, ListChecks, Loader2, MapPin, Plus, Trash2, User, X, type LucideIcon,
 } from "lucide-react";
 import { Button, Field, FormError, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
@@ -11,6 +11,10 @@ import { PROJECT_MODES, type ProjectMode } from "@/lib/contracts/domain";
 import { uploadPhoto } from "@/components/photos/upload-client";
 import { createProjectAction, setProjectCoverAction, type CreateProjectResult } from "@/app/app/projects/new/actions";
 import { Sheet } from "./sheet";
+import { Sheet as WideSheet } from "@/components/pricing/sheet";
+import type { ClientTemplate } from "@/components/templates/types";
+import { TemplateLibrary } from "@/components/templates/library";
+import { TemplateItemPicker } from "@/components/templates/item-picker";
 
 /** Friendly, contractor-facing names for the project modes (the mode semantics are unchanged). */
 export const PROJECT_TYPE_META: Record<ProjectMode, { label: string; icon: LucideIcon; blurb: string }> = {
@@ -23,10 +27,12 @@ export const PROJECT_TYPE_META: Record<ProjectMode, { label: string; icon: Lucid
 };
 
 type Opt = { id: string; name: string; address?: string | null; customerId?: string | null };
-type SheetId = "client" | "type" | "location" | null;
+type SheetId = "client" | "type" | "location" | "template" | null;
 
-export function NewProjectForm({ properties, customers, defaultMode, defaultPropertyId, limitMessage }: {
+export function NewProjectForm({ properties, customers, defaultMode, defaultPropertyId, limitMessage, templates = null, recentTemplateIds = [], defaultTemplateId }: {
   properties: Opt[]; customers: Opt[]; defaultMode: ProjectMode; defaultPropertyId?: string; limitMessage?: string | null;
+  /** Null when the person can't add scope (the "Start from template" step is hidden). */
+  templates?: ClientTemplate[] | null; recentTemplateIds?: string[]; defaultTemplateId?: string;
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<ProjectMode>(defaultMode);
@@ -37,6 +43,14 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [sheet, setSheet] = useState<SheetId>(null);
+
+  /* Optional "Start from template": chosen template, picked item keys and an optional room/area. */
+  const initialTpl = templates?.find((t) => t.id === defaultTemplateId) ?? null;
+  const [tpl, setTpl] = useState<ClientTemplate | null>(initialTpl);
+  const [tplKeys, setTplKeys] = useState<Set<string>>(() => new Set(initialTpl?.items.map((i) => i.key) ?? []));
+  const [tplArea, setTplArea] = useState("");
+  const [browsing, setBrowsing] = useState<ClientTemplate | null>(null); // template being previewed in the sheet
+  const [browseKeys, setBrowseKeys] = useState<Set<string>>(new Set());
 
   /* Cover photo: previewed locally, uploaded after the project exists. */
   const [cover, setCover] = useState<{ file: File; url: string } | null>(null);
@@ -50,8 +64,8 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
   const smartName = useMemo(() => {
     const date = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
     const where = propertyChoice === "new" ? newProp.address || newProp.name : properties.find((p) => p.id === propertyChoice)?.name ?? "";
-    return `${PROJECT_TYPE_META[mode].label} — ${where.trim() || date}`;
-  }, [mode, propertyChoice, newProp.address, newProp.name, properties]);
+    return `${tpl?.name ?? PROJECT_TYPE_META[mode].label} — ${where.trim() || date}`;
+  }, [mode, propertyChoice, newProp.address, newProp.name, properties, tpl]);
   const effectiveName = nameTouched ? name : smartName;
 
   const [state, act, pending] = useActionState<CreateProjectResult | null, FormData>(async (_prev, fd) => {
@@ -136,7 +150,23 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
 
       <PickerRow id="np-client" label="Client" icon={User} value={customerLabel} placeholder="Select or add client" onClick={() => setSheet("client")} />
       <PickerRow id="np-type" label="Project Type" icon={PROJECT_TYPE_META[mode].icon} value={PROJECT_TYPE_META[mode].label} onClick={() => setSheet("type")} />
+      {templates ? (
+        <div className="space-y-1.5">
+          <PickerRow id="np-template" label="Start from template (optional)" icon={LayoutTemplate}
+            value={tpl ? `${tpl.name} · ${tplKeys.size} item${tplKeys.size === 1 ? "" : "s"}` : ""} placeholder="Blank project — no template"
+            onClick={() => { setBrowsing(tpl); setBrowseKeys(new Set(tplKeys)); setSheet("template"); }} />
+          {tpl ? (
+            <div className="flex items-center gap-2">
+              <Input aria-label="Room or area for template items (optional)" value={tplArea} onChange={(e) => setTplArea(e.target.value)} maxLength={120} placeholder="Room or area (optional), e.g. Kitchen" className="flex-1" />
+              <button type="button" onClick={() => { setTpl(null); setTplKeys(new Set()); }} aria-label="Remove template"
+                className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border text-muted hover:bg-surface-2"><X className="size-5" /></button>
+            </div>
+          ) : null}
+
       <PickerRow id="np-location" label="Location" icon={MapPin} value={propertyLabel} placeholder="Select or add a property" onClick={() => setSheet("location")} />
+
+        </div>
+      ) : null}
 
       <Field label="Notes (optional)" htmlFor="np-notes">
         <Textarea id="np-notes" name="notes" rows={3} maxLength={8000} placeholder="e.g. Full interior remodel, phase 1…" />
@@ -145,7 +175,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       <div className="sticky bottom-[var(--nav-offset)] z-10 pt-1 lg:static">
         <Button type="submit" size="xl" variant="primary" className="w-full" disabled={busy}>
           {busy ? <Loader2 className="size-5 animate-spin" /> : null}
-          {busy ? coverStatus ?? "Creating…" : "Create Project"}
+          {busy ? coverStatus ?? "Creating…" : tpl && tplKeys.size ? `Create with ${tplKeys.size} item${tplKeys.size === 1 ? "" : "s"}` : "Create Project"}
         </Button>
       </div>
 
@@ -153,6 +183,34 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="propertyChoice" value={propertyChoice} />
       <input type="hidden" name="customerChoice" value={customerChoice} />
+      <input type="hidden" name="templateId" value={tpl && tplKeys.size ? tpl.id : ""} />
+      <input type="hidden" name="templateItems" value={tpl ? JSON.stringify(tpl.items.filter((i) => tplKeys.has(i.key)).map((i) => i.key)) : "[]"} />
+      <input type="hidden" name="templateArea" value={tpl ? tplArea : ""} />
+
+      {/* Start from template: pick trade → template → items */}
+      {templates ? (
+        <WideSheet open={sheet === "template"} onClose={() => setSheet(null)} wide title={browsing ? browsing.name : "Start from a template"}
+          footer={browsing ? (
+            <div className="flex gap-2">
+              <Button type="button" variant="secondary" onClick={() => setBrowsing(null)}>Back</Button>
+              <Button type="button" className="flex-1" disabled={browseKeys.size === 0}
+                onClick={() => { setTpl(browsing); setTplKeys(new Set(browseKeys)); setSheet(null); }}>
+                Use {browseKeys.size} item{browseKeys.size === 1 ? "" : "s"}
+              </Button>
+            </div>
+          ) : null}>
+          {browsing ? (
+            <div className="space-y-3">
+              {browsing.description ? <p className="text-sm text-muted">{browsing.description}</p> : null}
+              <TemplateItemPicker items={browsing.items} selected={browseKeys} onChange={setBrowseKeys} />
+              <p className="text-sm text-muted">Items start as drafts. Quantities are never pre-filled — you’ll be asked for each one.</p>
+            </div>
+          ) : (
+            <TemplateLibrary templates={templates} recentIds={recentTemplateIds} compact
+              onSelect={(t) => { setBrowsing(t); setBrowseKeys(new Set(t.id === tpl?.id ? tplKeys : t.items.map((i) => i.key))); }} />
+          )}
+        </WideSheet>
+      ) : null}
 
       {/* Project type */}
       <Sheet open={sheet === "type"} onClose={() => setSheet(null)} title="Project Type">

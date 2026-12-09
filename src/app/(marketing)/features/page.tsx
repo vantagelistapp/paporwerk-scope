@@ -101,7 +101,7 @@ const AREAS: Area[] = [
     title: "Trade templates",
     lead: "Consistent wording and units, without starting from a blank page.",
     points: [
-      "Templates for 15 trades, including drywall, painting, flooring, tile, plumbing, electrical, roofing and HVAC.",
+      "Built-in templates for roofing, kitchen and bath, painting, flooring, drywall, restoration, plumbing, electrical, HVAC, exteriors, punch lists and more.",
       "Edit line-item wording, default units and categories to match your company's language.",
       "Organization-wide templates and roles on team plans.",
     ],

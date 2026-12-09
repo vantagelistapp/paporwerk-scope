@@ -6,6 +6,7 @@ import { toResult, type ActionResult } from "@/server/action";
 import { AppError } from "@/server/errors";
 import { createCustomer, createProject, createProperty, projectLimitStatus, setProjectCoverPhoto } from "@/server/services/projects";
 import type { ProjectMode } from "@/lib/contracts/domain";
+import { StartFromTemplateInput, getTemplate, startProjectFromTemplate } from "@/server/services/templates";
 
 /**
  * Without a cover photo the action redirects. With `hasCover=1` it returns the new project id and
@@ -31,6 +32,19 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
     const lim = await projectLimitStatus(ctx);
     if (!lim.allowed) throw new AppError("limit", `The ${lim.planName} plan includes ${lim.limit} active projects. Complete or archive a project, or change plans.`);
 
+    // Optional "Start from template": validated before anything is created.
+    let fromTemplate: ReturnType<typeof StartFromTemplateInput.parse> | null = null;
+    if (s("templateId")) {
+      let keys: unknown = [];
+      try {
+        keys = JSON.parse(s("templateItems") || "[]");
+      } catch {
+        keys = [];
+      }
+      fromTemplate = StartFromTemplateInput.parse({ templateId: s("templateId"), itemKeys: keys, areaName: s("templateArea") });
+      await getTemplate(ctx, fromTemplate.templateId);
+    }
+
     let customerId: string | null = null;
     const customerChoice = s("customerChoice");
     if (customerChoice === "new") {
@@ -51,6 +65,10 @@ export async function createProjectAction(_prev: unknown, fd: FormData): Promise
     const project = await createProject(ctx, { name: s("name"), mode: s("mode") as ProjectMode, propertyId, customerId, description: s("description"), notes: s("notes") });
     projectId = project.id;
     dest = `/app/projects/${project.id}/${DEST[project.mode as ProjectMode] ?? "capture"}`;
+    if (fromTemplate) {
+      await startProjectFromTemplate(ctx, project.id, fromTemplate);
+      dest = `/app/projects/${project.id}/scope`;
+    }
   } catch (e) {
     if (e instanceof AppError && e.code === "limit") return { ok: false, error: e.message, limit: true };
     return toResult(() => Promise.reject(e));
