@@ -29,6 +29,13 @@
       "when": 1796835657804,
       "tag": "0003_offline_measurements",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796837836072,
+      "tag": "0004_client_esignature",
+      "breakpoints": true
     }
   ]
 }

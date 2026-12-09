@@ -653,6 +653,9 @@ export const documentRevisions = pgTable(
     approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     changeSummary: text("change_summary"),
+    /** Set once a client e-signature is completed for this exact revision (locks it; edits need a new revision + signature). */
+    clientSignedAt: timestamp("client_signed_at", { withTimezone: true }),
+    signatureRequestId: uuid("signature_request_id"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
@@ -699,6 +702,66 @@ export const acknowledgments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("acknowledgments_revision_idx").on(t.revisionId)],
+);
+
+/**
+ * Client e-signature requests. One request = one signer for one exact approved revision
+ * (bound by snapshotSha256). The raw token lives only in the URL; we store sha256 like share links.
+ * Status: pending → signed | declined | revoked (expiry is derived from expiresAt).
+ */
+export const signatureRequests = pgTable(
+  "signature_requests",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    revisionId: uuid("revision_id")
+      .notNull()
+      .references(() => documentRevisions.id, { onDelete: "cascade" }),
+    snapshotSha256: text("snapshot_sha256").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    status: text("status").notNull().default("pending"), // pending | signed | declined | revoked
+    signerName: text("signer_name").notNull(),
+    signerEmail: text("signer_email"),
+    signerPhone: text("signer_phone"),
+    message: text("message"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    viewCount: integer("view_count").notNull().default(0),
+    firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    linkIssuedAt: timestamp("link_issued_at", { withTimezone: true }).notNull().defaultNow(),
+    // Evidence (set when signed / declined)
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    declineReason: text("decline_reason"),
+    typedName: text("typed_name"),
+    signatureKey: text("signature_key"),
+    signatureSha256: text("signature_sha256"),
+    consentVersion: text("consent_version"),
+    consentText: text("consent_text"),
+    signerIp: text("signer_ip"),
+    signerUserAgent: text("signer_user_agent"),
+    signerTimezone: text("signer_timezone"),
+    originalPdfSha256: text("original_pdf_sha256"),
+    signedPdfKey: text("signed_pdf_key"),
+    signedPdfSha256: text("signed_pdf_sha256"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("signature_requests_token_uq").on(t.tokenHash),
+    index("signature_requests_doc_idx").on(t.orgId, t.documentId),
+    index("signature_requests_project_idx").on(t.orgId, t.projectId),
+    // At most one open or completed signature per revision.
+    uniqueIndex("signature_requests_revision_active_uq").on(t.revisionId).where(sql`status in ('pending', 'signed')`),
+  ],
 );
 
 /* ───────────────────────────── Platform ───────────────────────────── */

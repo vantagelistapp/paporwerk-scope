@@ -1,5 +1,11 @@
 # Shared contract changelog
 
+## 1.3.0 — 2026-12-09 (client e-signature)
+- New table `signature_requests` (token hashed `sha256("sign:"+token)`, partial unique index: one pending/signed request per revision); `document_revisions` + `client_signed_at`, `signature_request_id` — migration `0004_client_esignature`.
+- New contract `src/lib/contracts/esign.ts` (consent text + `ESIGN_CONSENT_VERSION`, display states, PNG limits). Plan feature `clientSignatures` (Pro/Business).
+- Routes: public `/sign/[token]`; `GET /api/signatures/[requestId]/pdf` (session). Storage kind `signatures` in `orgKey`.
+- Service `src/server/services/signatures.ts`; PDF `src/server/pdf/{append,certificate}.ts` (signed PDF = original bytes + incremental-update certificate pages).
+
 ## 1.2.0 — 2026-12-09 (offline capture)
 - `measurements`: + `client_id` with unique index `measurements_client_uq (org_id, client_id)` — migration `0003_offline_measurements`.
 - New API routes: `POST /api/capture/measurement` (queue-idempotent), `GET /api/offline/bootstrap` (no-store). New static route `/offline/capture` (service-worker precached shell).

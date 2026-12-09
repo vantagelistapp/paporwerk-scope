@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronDown, Download, FileSpreadsheet, FileText, History, Info, MessageSquareText, Printer, Share2, Upload } from "lucide-react";
+import { ChevronDown, Download, FileSignature, FileSpreadsheet, FileText, History, Info, MessageSquareText, Printer, Share2, Upload } from "lucide-react";
 import { LinkButton, cn } from "@/components/ui";
 import { DocumentView } from "@/components/documents/document-view";
 import { RevisionStatusBadge } from "@/components/documents/document-list";
@@ -14,10 +14,13 @@ import { canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { approvalWarnings, getDocument, getRevision, signSnapshotMedia } from "@/server/services/documents";
 import { listAcknowledgments, listShareLinks } from "@/server/services/sharing";
+import { listSignatureRequests } from "@/server/services/signatures";
+import { SignatureManager } from "@/components/esign/signature-manager";
+import { Badge } from "@/components/ui";
 import { planFor } from "@/lib/plans";
 import { ACK_RESPONSE_LABELS, type AckResponse } from "@/lib/contracts/document";
 import { DOCUMENT_KIND_META, type DocumentKind } from "@/lib/contracts/domain";
-import { approveRevisionAction, createShareLinkAction, regenerateAction, revokeShareLinkAction } from "./actions";
+import { approveRevisionAction, createShareLinkAction, regenerateAction, requestSignatureAction, resendSignatureAction, revokeShareLinkAction, revokeSignatureAction } from "./actions";
 
 export async function generateMetadata({ params }: { params: Promise<{ docId: string }> }) {
   const { docId } = await params;
@@ -76,7 +79,7 @@ export default async function DocumentPage({ params, searchParams }: { params: P
   }
   const { document, project, revisions } = data;
   const { revision, snapshot } = sel;
-  const [links, acks] = await Promise.all([listShareLinks(ctx, docId), listAcknowledgments(ctx, docId)]);
+  const [links, acks, sigs] = await Promise.all([listShareLinks(ctx, docId), listAcknowledgments(ctx, docId), listSignatureRequests(ctx, { documentId: docId })]);
   const media = signSnapshotMedia(snapshot, ctx.orgId);
   const editor = canEdit(ctx);
   const latest = revisions[0];
@@ -88,6 +91,15 @@ export default async function DocumentPage({ params, searchParams }: { params: P
     : revision.status !== "approved"
       ? "Approve this revision to share it. Only approved revisions can be shared."
       : null;
+  const signBlocked = !plan.features.clientSignatures
+    ? `Client e-signatures are available on the Pro and Business plans (you're on ${plan.name}).`
+    : revision.status !== "approved"
+      ? revision.status === "draft"
+        ? "Approve this revision to request a signature. Only approved revisions can be signed."
+        : "This revision was superseded. Open the latest approved revision to request a signature."
+      : null;
+  const signedReq = revision.clientSignedAt ? sigs.find((x) => x.req.revisionId === revision.id && x.state === "signed") : undefined;
+  const customer = snapshot.customer;
   const kindLabel = DOCUMENT_KIND_META[document.kind as DocumentKind]?.label ?? "Report";
   const omitted = snapshot.review.unconfirmedAiDescriptionsOmitted;
 
@@ -110,6 +122,11 @@ export default async function DocumentPage({ params, searchParams }: { params: P
             <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-text">{document.title}</h2>
             <span className="font-mono text-xs text-muted">{revision.revisionCode}</span>
             <RevisionStatusBadge status={revision.status} />
+            {revision.clientSignedAt ? (
+              <Badge tone="success">
+                <FileSignature className="size-3" /> Client-signed
+              </Badge>
+            ) : null}
           </div>
           {!isLatest ? (
             <p className="flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-muted">
@@ -134,6 +151,11 @@ export default async function DocumentPage({ params, searchParams }: { params: P
             <a href={`/api/documents/${revision.id}/pdf`} className={chip}>
               <Download className="size-4 text-muted" /> PDF
             </a>
+            {signedReq ? (
+              <a href={`/api/signatures/${signedReq.req.id}/pdf`} className={chip}>
+                <FileSignature className="size-4 text-success" /> Signed PDF
+              </a>
+            ) : null}
             <a href={`/api/documents/${revision.id}/docx`} className={chip}>
               <FileText className="size-4 text-muted" /> DOCX
             </a>
@@ -155,7 +177,9 @@ export default async function DocumentPage({ params, searchParams }: { params: P
               icon={<History />}
               title={revision.status === "draft" ? "Review & approve" : revision.status === "approved" ? "Approved" : "Superseded"}
               description={
-                revision.status === "approved"
+                revision.clientSignedAt
+                  ? `Client-signed ${fmtDate(revision.clientSignedAt.toISOString())} and locked. Regenerating creates a new revision that needs a new signature.`
+                  : revision.status === "approved"
                   ? `Frozen${revision.approvedAt ? ` since ${fmtDate(revision.approvedAt.toISOString())}` : ""}. Regenerate to create a new revision from current project data.`
                   : revision.status === "superseded"
                     ? "A newer approved revision exists. This one stays frozen as it was."
@@ -179,6 +203,45 @@ export default async function DocumentPage({ params, searchParams }: { params: P
               ) : null}
             </Panel>
           ) : null}
+
+          <Panel icon={<FileSignature />} title="Client signature" description="The client signs this exact revision on their phone. No account needed.">
+            <SignatureManager
+              docId={docId}
+              revisionId={revision.id}
+              revisionCode={revision.revisionCode}
+              docLabel={`${kindLabel} ${revision.revisionCode}`}
+              orgName={snapshot.org.name}
+              canEdit={editor}
+              requestable={!signBlocked && !revision.clientSignedAt}
+              blockedReason={signBlocked}
+              defaults={{ signerName: customer?.name ?? "", signerEmail: customer?.email ?? "", signerPhone: customer?.phone ?? "" }}
+              rows={sigs.map((x) => ({
+                id: x.req.id,
+                state: x.state,
+                revisionCode: x.revisionCode,
+                signerName: x.req.signerName,
+                signerEmail: x.req.signerEmail,
+                signerPhone: x.req.signerPhone,
+                createdAt: x.req.createdAt.toISOString(),
+                createdByName: x.createdByName,
+                linkIssuedAt: x.req.linkIssuedAt.toISOString(),
+                expiresAt: x.req.expiresAt?.toISOString() ?? null,
+                firstViewedAt: x.req.firstViewedAt?.toISOString() ?? null,
+                lastViewedAt: x.req.lastViewedAt?.toISOString() ?? null,
+                viewCount: x.req.viewCount,
+                signedAt: x.req.signedAt?.toISOString() ?? null,
+                declinedAt: x.req.declinedAt?.toISOString() ?? null,
+                declineReason: x.req.declineReason,
+                typedName: x.req.typedName,
+                signerIp: x.req.signerIp,
+                signedPdfSha256: x.req.signedPdfSha256,
+                snapshotSha256: x.req.snapshotSha256,
+              }))}
+              requestAction={requestSignatureAction}
+              resendAction={resendSignatureAction}
+              revokeAction={revokeSignatureAction}
+            />
+          </Panel>
 
           <Panel icon={<Share2 />} title="Share with customer" description="Read-only link. No sign-in needed. Revocable at any time.">
             <ShareManager
@@ -217,7 +280,10 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                   >
                     <span className="flex items-center justify-between gap-2">
                       <span className="text-[15px] font-medium">Rev {r.revision}</span>
-                      <RevisionStatusBadge status={r.status} />
+                      <span className="flex items-center gap-1.5">
+                        {r.clientSignedAt ? <Badge tone="success">Signed</Badge> : null}
+                        <RevisionStatusBadge status={r.status} />
+                      </span>
                     </span>
                     {r.changeSummary ? <span className="mt-0.5 block text-sm text-text">{r.changeSummary}</span> : null}
                     <span className="mt-0.5 block text-xs text-muted">

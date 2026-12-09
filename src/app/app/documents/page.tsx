@@ -6,6 +6,7 @@ import { ScreenBar } from "@/components/documents/screen-bar";
 import { requireCtx } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { listDocuments } from "@/server/services/documents";
+import { signatureStatesByDocument } from "@/server/services/signatures";
 import { DOCUMENT_KINDS, DOCUMENT_KIND_META } from "@/lib/contracts/domain";
 
 export const metadata = { title: "Reports" };
@@ -24,6 +25,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const kind = str("kind");
   const status = str("status");
   const rows = await listDocuments(ctx, { q: q || undefined, kind: kind || undefined, status: status || undefined });
+  const sigStates = await signatureStatesByDocument(ctx, rows.map((r) => r.document.id));
   const filtered = !!(q || kind || status);
   const qs = (patch: Record<string, string>) => {
     const p = new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...patch });
@@ -79,7 +81,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
       </nav>
 
       {rows.length ? (
-        <DocumentList rows={rows} showProject />
+        <DocumentList rows={rows} showProject signatureStates={sigStates} />
       ) : (
         <EmptyState
           icon={<FileText />}

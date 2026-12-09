@@ -75,7 +75,7 @@ export function storage(): StorageDriver {
   return driver;
 }
 
-export function orgKey(orgId: string, kind: "photos" | "audio" | "documents" | "branding" | "exports", name: string) {
+export function orgKey(orgId: string, kind: "photos" | "audio" | "documents" | "branding" | "exports" | "signatures", name: string) {
   if (!/^[0-9a-f-]{36}$/.test(orgId)) throw new Error("Invalid orgId");
   if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error("Invalid object name");
   return `org/${orgId}/${kind}/${name}`;

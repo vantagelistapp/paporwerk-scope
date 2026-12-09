@@ -75,13 +75,13 @@ const FONT_DIR_CANDIDATES = [
   path.join(process.cwd(), "node_modules", "geist", "dist", "fonts", "geist-sans"),
   path.join(__dirname, "..", "..", "..", "node_modules", "geist", "dist", "fonts", "geist-sans"),
 ];
-function geistDir(): string | null {
+export function geistDir(): string | null {
   for (const d of FONT_DIR_CANDIDATES) if (existsSync(path.join(d, "Geist-Regular.ttf"))) return d;
   return null;
 }
 
 /** WinAnsi-safe text for the built-in Helvetica fallback. */
-function winAnsi(s: string): string {
+export function winAnsi(s: string): string {
   return s
     .replace(/≈/g, "~")
     .replace(/[‐-―]/g, (c) => (c === "—" || c === "–" ? c : "-"))

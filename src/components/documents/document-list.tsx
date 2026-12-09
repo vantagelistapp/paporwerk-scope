@@ -4,6 +4,8 @@ import { Badge } from "@/components/ui";
 import { DOCUMENT_KIND_META, type DocumentKind } from "@/lib/contracts/domain";
 import { fmtDate } from "./format";
 import { KindIcon } from "./kind-icon";
+import { SignatureStateBadge } from "@/components/esign/signature-badge";
+import type { SignatureDisplayState } from "@/lib/contracts/esign";
 
 export function RevisionStatusBadge({ status }: { status: string | null | undefined }) {
   if (status === "approved") return <Badge tone="success">Approved</Badge>;
@@ -22,9 +24,9 @@ export interface DocumentListRow {
 }
 
 /** Report cards: kind icon, kind chip, title, number/revision, status chip, date. */
-export function DocumentList({ rows, showProject = false }: { rows: DocumentListRow[]; showProject?: boolean }) {
+export function DocumentList({ rows, showProject = false, signatureStates }: { rows: DocumentListRow[]; showProject?: boolean; signatureStates?: Record<string, SignatureDisplayState> }) {
   return (
-    <ul className="grid gap-2.5 lg:grid-cols-2">
+    <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
       {rows.map((r) => (
         <li key={r.document.id}>
           <Link
@@ -34,10 +36,13 @@ export function DocumentList({ rows, showProject = false }: { rows: DocumentList
             <KindIcon kind={r.document.kind} />
             <span className="min-w-0 flex-1">
               <span className="flex items-center justify-between gap-2">
-                <span className="truncate rounded-md border border-brand/50 px-1.5 py-px text-[10px] font-semibold tracking-[0.08em] text-brand uppercase">
+                <span className="min-w-0 truncate rounded-md border border-brand/50 px-1.5 py-px text-[10px] font-semibold tracking-[0.08em] text-brand uppercase">
                   {DOCUMENT_KIND_META[r.document.kind as DocumentKind]?.label ?? r.document.kind}
                 </span>
-                <RevisionStatusBadge status={r.latest?.status} />
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {signatureStates?.[r.document.id] ? <SignatureStateBadge state={signatureStates[r.document.id]} /> : null}
+                  <RevisionStatusBadge status={r.latest?.status} />
+                </span>
               </span>
               <span className="mt-1 block truncate text-[15px] font-semibold text-text">{r.document.title}</span>
               <span className="mt-0.5 block truncate text-[13px] text-muted">

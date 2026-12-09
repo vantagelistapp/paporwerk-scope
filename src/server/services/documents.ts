@@ -869,7 +869,7 @@ export async function getDocument(ctx: OrgContext, documentId: string) {
       id: documentRevisions.id, revision: documentRevisions.revision, revisionCode: documentRevisions.revisionCode, status: documentRevisions.status,
       snapshotSha256: documentRevisions.snapshotSha256, pdfKey: documentRevisions.pdfKey, pdfSha256: documentRevisions.pdfSha256,
       approvedAt: documentRevisions.approvedAt, approvedBy: documentRevisions.approvedBy, approvedByName: users.name,
-      changeSummary: documentRevisions.changeSummary, createdAt: documentRevisions.createdAt,
+      changeSummary: documentRevisions.changeSummary, createdAt: documentRevisions.createdAt, clientSignedAt: documentRevisions.clientSignedAt,
     })
     .from(documentRevisions)
     .leftJoin(users, eq(users.id, documentRevisions.approvedBy))

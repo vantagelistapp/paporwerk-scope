@@ -17,6 +17,7 @@ const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
   { key: "brandedDocuments", label: "Branded documents" },
   { key: "changeOrders", label: "Change orders" },
   { key: "documentSharing", label: "Customer share links" },
+  { key: "clientSignatures", label: "Client e-signatures" },
   { key: "advancedTemplates", label: "Advanced templates" },
   { key: "orgTemplates", label: "Organization templates" },
   { key: "permissions", label: "Team roles & permissions" },

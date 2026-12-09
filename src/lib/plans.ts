@@ -21,6 +21,8 @@ export interface PlanLimits {
     photoDocumentation: boolean;
     changeOrders: boolean;
     documentSharing: boolean;
+    /** Client e-signature requests on approved documents. */
+    clientSignatures: boolean;
     advancedTemplates: boolean;
     orgTemplates: boolean;
     permissions: boolean;
@@ -32,25 +34,25 @@ const BASE: Record<PlanId, PlanLimits> = {
   free: {
     id: "free", name: "Free", priceMonthlyUsd: 0, tagline: "Try the field workflow",
     activeProjects: 3, aiOpsMonthly: 25, aiSpendMicrosMonthly: 0, members: 1,
-    features: { brandedDocuments: false, voiceProcessing: true, photoDocumentation: true, changeOrders: false, documentSharing: false, advancedTemplates: false, orgTemplates: false, permissions: false },
+    features: { brandedDocuments: false, voiceProcessing: true, photoDocumentation: true, changeOrders: false, documentSharing: false, clientSignatures: false, advancedTemplates: false, orgTemplates: false, permissions: false },
     highlights: ["3 active projects", "25 processing runs / month", "Basic PDF reports", "Voice notes & photos"],
   },
   solo: {
     id: "solo", name: "Solo", priceMonthlyUsd: 29, tagline: "For the owner-operator",
     activeProjects: 25, aiOpsMonthly: 300, aiSpendMicrosMonthly: 5_000_000, members: 1,
-    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: false, documentSharing: false, advancedTemplates: false, orgTemplates: false, permissions: false },
+    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: false, documentSharing: false, clientSignatures: false, advancedTemplates: false, orgTemplates: false, permissions: false },
     highlights: ["25 active projects", "Branded documents", "Voice processing", "Photo documentation"],
   },
   pro: {
     id: "pro", name: "Pro", priceMonthlyUsd: 59, tagline: "Full documentation toolkit",
     activeProjects: null, aiOpsMonthly: 1000, aiSpendMicrosMonthly: 15_000_000, members: 1,
-    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: true, documentSharing: true, advancedTemplates: true, orgTemplates: false, permissions: false },
-    highlights: ["Unlimited projects", "Expanded processing", "Advanced templates", "Change orders", "Customer share links"],
+    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: true, documentSharing: true, clientSignatures: true, advancedTemplates: true, orgTemplates: false, permissions: false },
+    highlights: ["Unlimited projects", "Expanded processing", "Advanced templates", "Change orders", "Customer share links", "Client e-signatures"],
   },
   business: {
     id: "business", name: "Business", priceMonthlyUsd: 99, tagline: "For growing teams",
     activeProjects: null, aiOpsMonthly: 3000, aiSpendMicrosMonthly: 40_000_000, members: 10,
-    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: true, documentSharing: true, advancedTemplates: true, orgTemplates: true, permissions: true },
+    features: { brandedDocuments: true, voiceProcessing: true, photoDocumentation: true, changeOrders: true, documentSharing: true, clientSignatures: true, advancedTemplates: true, orgTemplates: true, permissions: true },
     highlights: ["Everything in Pro", "Team access (10 seats)", "Organization templates", "Roles & permissions", "Expanded usage"],
   },
 };

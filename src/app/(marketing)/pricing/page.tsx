@@ -21,6 +21,7 @@ const FEATURE_LABELS: Record<keyof PlanLimits["features"], string> = {
   brandedDocuments: "Branded documents",
   changeOrders: "Change orders",
   documentSharing: "Customer share links & acknowledgments",
+  clientSignatures: "Client e-signatures on approved documents",
   advancedTemplates: "Advanced trade templates",
   orgTemplates: "Organization templates",
   permissions: "Roles & permissions",
