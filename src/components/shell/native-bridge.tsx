@@ -1,6 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { isNativeShell, nativePlatform } from "@/lib/native";
+import { purchaseUiAllowed } from "@/lib/store-policy";
 
 /** Only same-origin in-app paths are followed from a notification or an app link. */
 function safePath(link: unknown): string | null {
@@ -27,6 +28,9 @@ export function NativeBridge() {
     if (!isNativeShell()) return;
     const root = document.documentElement;
     root.classList.add("native-shell", `native-${nativePlatform()}`);
+    // Normally already set before paint by the root layout (user agent); this also covers a shell
+    // detected only through window.Capacitor.
+    if (!purchaseUiAllowed(nativePlatform())) root.classList.add("store-restricted");
     const cleanups: (() => void)[] = [];
     let alive = true;
     const go = (link: unknown) => {

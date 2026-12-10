@@ -15,6 +15,7 @@ import { TemplateLibrary } from "@/components/templates/library";
 import { TemplateItemPicker } from "@/components/templates/item-picker";
 import { newRequestId, useTemplateItems } from "@/components/templates/use-template-items";
 import { FLAG_LABELS, PRIORITY_LABELS, QTY_STATUS_META, SCOPE_STATUS_LABELS, formatQty, unitShort, type ClientScopeItem } from "./types";
+import { WebPurchaseOnly } from "@/components/shell/store-gate";
 
 export type TemplateOption = ClientTemplate;
 type R<T = null> = Promise<ActionResult<T>>;
@@ -549,9 +550,12 @@ function SaveTemplateSheet({ onClose, items, initialSelected, pending, planLocke
         <div className="space-y-4">
           <p className="flex gap-2 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
             <Lock className="mt-0.5 size-4 shrink-0" />
-            <span>Saving your own templates is part of the Pro and Business plans. Your current plan can still use every built-in trade template.</span>
+            <span>
+              <WebPurchaseOnly inline native="Saving your own templates isn't included in your company's current plan.">Saving your own templates is part of the Pro and Business plans.</WebPurchaseOnly>{" "}
+              Your current plan can still use every built-in trade template.
+            </span>
           </p>
-          <LinkButton href="/app/more/plan" className="w-full">Compare plans</LinkButton>
+          <WebPurchaseOnly><LinkButton href="/app/more/plan" className="w-full">Compare plans</LinkButton></WebPurchaseOnly>
         </div>
       </Sheet>
     );

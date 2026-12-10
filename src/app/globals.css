@@ -158,3 +158,15 @@ body {
 :root { --nav-offset: max(0.75rem, env(safe-area-inset-bottom)); }
 body:has([data-bottom-nav]) { --nav-offset: calc(5rem + env(safe-area-inset-bottom)); }
 @media (min-width: 1024px) { body:has([data-bottom-nav]) { --nav-offset: 1.5rem; } }
+
+/*
+ * Store apps (src/lib/store-policy.ts): purchase UI is web-only. <html> gets `store-restricted`
+ * before first paint inside the iOS / Android shell, so there is no flash of prices or upgrade buttons.
+ */
+.store-native { display: none; }
+html.store-restricted .store-web { display: none !important; }
+html.store-restricted .store-native { display: revert; }
+/* Flows that need a real browser (OAuth / onboarding on other sites): swapped for a note in the app. */
+.native-only { display: none; }
+html.native-shell .web-only { display: none !important; }
+html.native-shell .native-only { display: revert; }

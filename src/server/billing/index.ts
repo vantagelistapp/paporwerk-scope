@@ -443,3 +443,39 @@ export function effectivePlanFor(o: Pick<Org, "plan" | "planSource" | "subscript
   if (o.planSource !== "subscription") return entitledPlan(o, 0, now);
   return entitledPlan(o, billingConfig().graceDays, now);
 }
+
+/* ─────────────────────────── Account / company deletion ─────────────────────────── */
+
+export type SubscriptionCancelResult =
+  | { status: "none" } // no subscription that could still charge
+  | { status: "canceled"; subscriptionId: string }
+  | { status: "already_canceled"; subscriptionId: string } // Stripe no longer knows it
+  | { status: "billing_off"; subscriptionId: string }; // a subscription is recorded but billing is switched off: manual review
+
+/**
+ * Cancels the org's Stripe subscription immediately, before the organization is deleted (account
+ * deletion). No-op when there is nothing that could still charge. With billing switched off nothing
+ * can be called: the result says so and the caller records it for manual review. Throws (and the
+ * deletion is stopped, nothing deleted) when Stripe refuses, so a deleted company is never billed again.
+ */
+export async function cancelSubscriptionForDeletion(orgId: string): Promise<SubscriptionCancelResult> {
+  const o = await loadOrg(orgId);
+  if (!hasLiveSubscription(o)) return { status: "none" };
+  const subscriptionId = o.stripeSubscriptionId!;
+  const cfg = billingConfig();
+  if (!cfg.enabled) {
+    console.error(`[billing] MANUAL REVIEW NEEDED: org ${orgId} is being deleted with subscription ${subscriptionId} (${o.subscriptionStatus}) while billing is off; cancel it in Stripe.`);
+    return { status: "billing_off", subscriptionId };
+  }
+  try {
+    await stripeRequest(cfg, "DELETE", `/subscriptions/${encodeURIComponent(subscriptionId)}`, {}, { idempotencyKey: `account-deletion-${subscriptionId}` });
+    return { status: "canceled", subscriptionId };
+  } catch (e) {
+    if (e instanceof StripeError && (e.status === 404 || e.stripeCode === "resource_missing")) return { status: "already_canceled", subscriptionId };
+    if (e instanceof StripeError) {
+      console.error(`[billing] could not cancel ${subscriptionId} for deletion of org ${orgId}: ${e.status} ${e.stripeCode ?? ""} ${e.message}`);
+      throw new AppError("invalid", "We couldn't cancel your subscription with Stripe just now, so nothing was deleted. Please try again in a few minutes.");
+    }
+    throw e;
+  }
+}

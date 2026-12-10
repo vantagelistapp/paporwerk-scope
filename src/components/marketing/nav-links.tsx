@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui/cn";
 import { MARKETING_NAV } from "./content";
+import { isStoreBlockedPath } from "@/lib/store-policy";
 
 export function NavLinks() {
   const pathname = usePathname();
@@ -11,7 +12,7 @@ export function NavLinks() {
       {MARKETING_NAV.map((n) => {
         const active = pathname === n.href || pathname.startsWith(`${n.href}/`);
         return (
-          <li key={n.href}>
+          <li key={n.href} className={isStoreBlockedPath(n.href) ? "store-web" : undefined}>
             <Link
               href={n.href}
               aria-current={active ? "page" : undefined}

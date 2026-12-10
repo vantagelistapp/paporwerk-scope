@@ -7,6 +7,7 @@ import { Button, FormError, cn } from "@/components/ui";
 import { FileTypeBadge } from "./kind-icon";
 import { Switch } from "./switch";
 import type { ActionResult } from "@/server/action";
+import { WebPurchaseOnly } from "@/components/shell/store-gate";
 
 export type ExportFormat = "pdf" | "csv" | "docx" | "zip";
 export interface ExportTogglesValue {
@@ -172,10 +173,12 @@ export function ExportForm({
       ) : null}
       {brandingAvailable ? null : (
         <p className="-mt-2 text-xs text-muted">
-          <Link href="/app/more/plan" className="font-medium text-brand">
-            See plans
-          </Link>{" "}
-          for branded reports.
+          <WebPurchaseOnly inline native="Branded reports aren't included in your company's current plan.">
+            <Link href="/app/more/plan" className="font-medium text-brand">
+              See plans
+            </Link>{" "}
+            for branded reports.
+          </WebPurchaseOnly>
         </p>
       )}
 

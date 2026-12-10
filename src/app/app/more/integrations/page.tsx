@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpenCheck, CalendarDays, CheckCircle2, CircleSlash, ExternalLink, Lock, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BookOpenCheck, CalendarDays, CheckCircle2, CircleSlash, ExternalLink, Lock, Monitor, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Badge, LinkButton, PageHeader, buttonClass } from "@/components/ui";
 import { DisconnectButton, QboSettingsForm, SyncNowButton, type ItemOption } from "@/components/integrations/controls";
@@ -9,6 +9,7 @@ import { getOrgTimeZone } from "@/server/services/schedule";
 import { errorText } from "@/server/integrations/errors";
 import { dayKey, fmtDay, fmtTime } from "@/lib/schedule/time";
 import { disconnectAction, saveQboSettingsAction, syncNowAction } from "./actions";
+import { WebOnly, WebPurchaseOnly } from "@/components/shell/store-gate";
 
 export const metadata = { title: "Integrations" };
 
@@ -134,8 +135,12 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <Off testId="qbo-off" text="QuickBooks sync isn't switched on yet. It needs an Intuit developer app to be set up for PAPORWERK Scope first." detail={q.setupIssue} />
           ) : q.state === "plan" ? (
             <div className="space-y-3">
-              <p className="text-sm text-muted">QuickBooks sync is part of the Pro and Business plans (you&apos;re on {q.planName}).</p>
-              <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
+              <WebPurchaseOnly native={<p className="text-sm text-muted">QuickBooks sync isn&apos;t included in your company&apos;s current plan.</p>}>
+                <div className="space-y-3">
+                <p className="text-sm text-muted">QuickBooks sync is part of the Pro and Business plans (you&apos;re on {q.planName}).</p>
+                <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
+                </div>
+              </WebPurchaseOnly>
             </div>
           ) : q.state === "connected" ? (
             <>
@@ -173,9 +178,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 <li>• Only sent invoices sync; drafts stay here. Nothing is ever deleted in QuickBooks — voids are voided.</li>
               </ul>
               {q.canManage ? (
-                <a href="/api/integrations/quickbooks/start" className={buttonClass("primary", "md")} data-testid="qbo-connect">
-                  {q.state === "needs_reauth" ? "Reconnect QuickBooks" : "Connect QuickBooks"} <ExternalLink className="size-3.5 opacity-70" />
-                </a>
+                <WebOnly native={<InBrowserNote what="QuickBooks" />}>
+                  <a href="/api/integrations/quickbooks/start" className={buttonClass("primary", "md")} data-testid="qbo-connect">
+                    {q.state === "needs_reauth" ? "Reconnect QuickBooks" : "Connect QuickBooks"} <ExternalLink className="size-3.5 opacity-70" />
+                  </a>
+                </WebOnly>
               ) : (
                 <p className="flex items-center gap-2 text-sm text-muted"><Lock className="size-4 shrink-0" /> Ask an owner or admin to connect QuickBooks.</p>
               )}
@@ -227,13 +234,25 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
               <span>Google asks you to allow one thing: making a calendar for Paporwerk Scope and managing the events in it. We can&apos;t see your other calendars or events.</span>
             </p>
             {g.canConnect ? (
-              <a href="/api/integrations/google-calendar/start" className={buttonClass("primary", "md")} data-testid="gcal-connect">
-                {g.state === "needs_reauth" ? "Reconnect Google Calendar" : "Connect Google Calendar"} <ExternalLink className="size-3.5 opacity-70" />
-              </a>
+              <WebOnly native={<InBrowserNote what="Google Calendar" />}>
+                <a href="/api/integrations/google-calendar/start" className={buttonClass("primary", "md")} data-testid="gcal-connect">
+                  {g.state === "needs_reauth" ? "Reconnect Google Calendar" : "Connect Google Calendar"} <ExternalLink className="size-3.5 opacity-70" />
+                </a>
+              </WebOnly>
             ) : null}
           </>
         )}
       </Panel>
     </div>
+  );
+}
+
+/** In the app: connecting signs in on the provider's site, which only works in a browser. */
+function InBrowserNote({ what }: { what: string }) {
+  return (
+    <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-sm text-muted" data-testid="connect-in-browser">
+      <Monitor className="mt-0.5 size-4 shrink-0" />
+      <span>To connect {what}, open Scope in a web browser on your computer or phone (More → Integrations). Once connected, syncing works here too.</span>
+    </p>
   );
 }

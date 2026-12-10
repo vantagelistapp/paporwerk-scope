@@ -1,4 +1,5 @@
-import { Card, CardBody, CardHeader, PageHeader } from "@/components/ui";
+import { Trash2 } from "lucide-react";
+import { Card, CardBody, CardHeader, LinkButton, PageHeader } from "@/components/ui";
 import { requireSession } from "@/server/auth/session";
 import { userOrgs } from "@/server/services/accounts";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
@@ -6,7 +7,8 @@ import { LogoutButton } from "@/components/offline/logout-button";
 import { NameForm, OrgSwitcher, PasswordForm, SetPasswordForm, SignInMethodsList } from "@/components/settings/account-forms";
 import { OAuthErrorBanner } from "@/components/auth/oauth-buttons";
 import { signInMethods } from "@/server/services/identities";
-import { configuredProviders, OAUTH_PROVIDERS, PROVIDER_LABEL } from "@/server/auth/oauth/providers";
+import { OAUTH_PROVIDERS, PROVIDER_LABEL } from "@/server/auth/oauth/providers";
+import { signInProviders } from "@/server/native/request";
 
 export const metadata = { title: "Account" };
 
@@ -16,7 +18,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const s = await requireSession();
   const sp = await searchParams;
   const [orgs, methods] = await Promise.all([userOrgs(s.user.id), signInMethods(s.ctx)]);
-  const available = configuredProviders();
+  // Inside the app, Google sign-in is hidden (Google blocks it in embedded web views).
+  const available = await signInProviders();
   const linked = OAUTH_PROVIDERS.find((p) => p === sp.linked);
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -55,6 +58,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         </Card>
       )}
       <LogoutButton />
+      <Card>
+        <CardHeader title="Delete account" description="Permanently delete your account and sign out everywhere. Companies where you're the only member are deleted with it." />
+        <CardBody>
+          <LinkButton href="/app/more/account/delete" variant="secondary" size="lg" className="w-full text-danger sm:w-auto" data-testid="delete-account-link">
+            <Trash2 className="size-5" /> Delete account…
+          </LinkButton>
+        </CardBody>
+      </Card>
     </div>
   );
 }

@@ -134,6 +134,13 @@
       "when": 1796906401897,
       "tag": "0018_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796908021175,
+      "tag": "0019_account_deletion",
+      "breakpoints": true
     }
   ]
 }

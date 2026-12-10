@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { Container } from "./primitives";
+import { isStoreBlockedPath } from "@/lib/store-policy";
 
 const COLS = [
   {
@@ -46,7 +47,7 @@ export function SiteFooter() {
               <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">{c.title}</h2>
               <ul className="mt-4 space-y-1">
                 {c.links.map((l) => (
-                  <li key={l.href}>
+                  <li key={l.href} className={isStoreBlockedPath(l.href) ? "store-web" : undefined}>
                     <Link href={l.href} className="inline-flex min-h-9 items-center text-[15px] text-muted hover:text-text">
                       {l.label}
                     </Link>

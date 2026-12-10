@@ -230,6 +230,33 @@ export async function disconnect(ctx: OrgContext, provider: IntegrationProvider)
   return { revoked };
 }
 
+/**
+ * Account deletion: revoke and clear every connection that is going away — all connections of the
+ * organizations being deleted (QuickBooks and everyone's Google Calendar there) plus this person's
+ * own Google Calendar connections in companies they leave. Provider revocation is best effort (the
+ * tokens are wiped here either way). System-level: callers have already authorised the deletion.
+ */
+export async function revokeConnectionsForDeletion(p: { userId: string; deleteOrgIds: string[] }): Promise<{ cleared: number; revoked: number }> {
+  const rows = await db
+    .select()
+    .from(integrationConnections)
+    .where(
+      and(
+        sql`${integrationConnections.status} <> 'disconnected'`,
+        p.deleteOrgIds.length
+          ? sql`(${inArray(integrationConnections.orgId, p.deleteOrgIds)} or ${eq(integrationConnections.userId, p.userId)})`
+          : eq(integrationConnections.userId, p.userId),
+      ),
+    );
+  let revoked = 0;
+  for (const c of rows) {
+    const token = refreshTokenOf(c);
+    if (token && (c.provider === QBO ? await revokeQbo(qboConfig(), token) : await revokeGoogle(gcalConfig(), token))) revoked++;
+    await clearConnection(c, "disconnected");
+  }
+  return { cleared: rows.length, revoked };
+}
+
 /* ─────────── QuickBooks settings + sync ─────────── */
 
 async function qboConn(ctx: OrgContext) {

@@ -16,6 +16,11 @@ export interface OAuthProfile {
   emailVerified: boolean;
   name: string | null;
   isPrivateEmail?: boolean;
+  /**
+   * Apple only: the refresh token from the code exchange. Stored encrypted so that deleting the
+   * account can revoke it at Apple (App Review guideline 5.1.1(v)). Never logged.
+   */
+  refreshToken?: string | null;
 }
 
 interface ProviderConfig {
@@ -142,7 +147,7 @@ export async function exchangeCode(
   } catch {
     throw new OAuthFlowError("provider", "Could not reach the sign-in provider");
   }
-  const json = (await res.json().catch(() => null)) as { id_token?: unknown; error?: unknown } | null;
+  const json = (await res.json().catch(() => null)) as { id_token?: unknown; error?: unknown; refresh_token?: unknown } | null;
   if (!res.ok || !json || typeof json.id_token !== "string") {
     console.warn(`oauth ${cfg.id} token exchange failed`, res.status, json && typeof json.error === "string" ? json.error : "");
     throw new OAuthFlowError("provider", "The sign-in provider rejected the request");
@@ -158,7 +163,32 @@ export async function exchangeCode(
     emailVerified: !!email && emailVerifiedClaim(claims.email_verified),
     name: name?.trim().slice(0, 120) || null,
     isPrivateEmail: cfg.id === "apple" ? emailVerifiedClaim(claims.is_private_email) : undefined,
+    refreshToken: cfg.id === "apple" && typeof json.refresh_token === "string" && json.refresh_token.length <= 4096 ? json.refresh_token : null,
   };
+}
+
+export const APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke";
+
+/**
+ * Sign in with Apple token revocation (https://developer.apple.com/documentation/sign_in_with_apple/revoke_tokens).
+ * Called when an account is deleted, so the app disappears from the person's "Sign in with Apple"
+ * list. Best effort: returns false when Apple isn't configured or refuses; never throws.
+ */
+export async function revokeAppleToken(token: string, e: Env = env()): Promise<boolean> {
+  const cfg = providerConfig("apple", e);
+  if (!cfg || !token) return false;
+  try {
+    const res = await fetch(APPLE_REVOKE_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret(), token, token_type_hint: "refresh_token" }),
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

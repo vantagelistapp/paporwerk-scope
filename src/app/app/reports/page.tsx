@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BarChart3, Camera, FileSignature, FilePlus2, Receipt } from "lucide-react";
-import { Card, CardBody, LinkButton } from "@/components/ui";
+import { PlanFeatureCard } from "@/components/billing/plan-feature-card";
 import { ScreenBar } from "@/components/documents/screen-bar";
 import { ColumnChart, type ChartPoint } from "@/components/reports/column-chart";
 import { ReportShell } from "@/components/reports/report-shell";
@@ -227,18 +227,17 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
 function ReportsUpgradeCard({ planName }: { planName: string }) {
   return (
-    <Card data-testid="reports-upgrade">
-      <CardBody className="flex flex-col gap-4 sm:flex-row sm:items-center">
-        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent"><BarChart3 className="size-6" /></div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold">Business reports are part of Pro and Business</h2>
-          <p className="mt-1 text-sm text-muted">
-            Your {planName} plan doesn&apos;t include them. With Pro you see your win rate, average job value, change-order totals, money in and out, receivables by age and
-            what your crew captured, for any period, with CSV exports. Your data is already being collected, so reports are complete from day one.
-          </p>
-        </div>
-        <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
-      </CardBody>
-    </Card>
+    <PlanFeatureCard
+      testId="reports-upgrade"
+      icon={<BarChart3 />}
+      feature="Business reports"
+      title="Business reports are part of Pro and Business"
+      body={
+        <>
+          Your {planName} plan doesn&apos;t include them. With Pro you see your win rate, average job value, change-order totals, money in and out, receivables by age and
+          what your crew captured, for any period, with CSV exports. Your data is already being collected, so reports are complete from day one.
+        </>
+      }
+    />
   );
 }

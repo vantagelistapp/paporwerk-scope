@@ -6,6 +6,7 @@ import { Menu, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { buttonClass } from "@/components/ui/button";
 import { MARKETING_NAV } from "./content";
+import { isStoreBlockedPath } from "@/lib/store-policy";
 
 /** Accessible disclosure menu for small screens: Escape closes, focus returns to the toggle, closes on navigation. */
 export function MobileMenu() {
@@ -55,7 +56,7 @@ export function MobileMenu() {
         <nav aria-label="Mobile" className="mx-auto max-w-6xl px-5 pt-2 pb-6 sm:px-8">
           <ul className="divide-y divide-border">
             {MARKETING_NAV.map((n) => (
-              <li key={n.href}>
+              <li key={n.href} className={isStoreBlockedPath(n.href) ? "store-web" : undefined}>
                 <Link
                   href={n.href}
                   aria-current={pathname === n.href ? "page" : undefined}

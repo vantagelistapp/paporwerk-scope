@@ -4,7 +4,9 @@
  * Rotation: set the new key in INTEGRATIONS_ENCRYPTION_KEY, put the old one in
  * INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS, deploy, run this, then remove the previous key.
  * Tokens that can't be decrypted with any configured key are reported (those connections must be
- * reconnected) and left untouched. Uses DATABASE_URL. Never prints tokens.
+ * reconnected) and left untouched. Also re-encrypts the Sign in with Apple revoke tokens kept on
+ * user_identities (used to revoke Apple access when an account is deleted). Uses DATABASE_URL.
+ * Never prints tokens.
  */
 import { Pool } from "pg";
 import { decryptToken, encryptToken, encryptedKeyId, tokenAad, tokenKeys, TokenDecryptError } from "../src/server/integrations/crypto";
@@ -34,6 +36,26 @@ async function main() {
     }
   }
   console.log(`integration tokens: ${rotated} re-encrypted, ${current} already on the current key (${keys[0].id}), ${failed} undecryptable`);
+
+  // Apple revoke tokens (AAD identity:<provider>:<subject>, see services/identities.ts).
+  const ids = await pool.query<{ id: string; provider: string; subject: string; revoke_token_enc: string }>(
+    "select id, provider, subject, revoke_token_enc from user_identities where revoke_token_enc is not null",
+  );
+  let idRotated = 0, idFailed = 0;
+  for (const r of ids.rows) {
+    if (encryptedKeyId(r.revoke_token_enc) === keys[0].id) continue;
+    const aad = `identity:${r.provider}:${r.subject}`;
+    try {
+      await pool.query("update user_identities set revoke_token_enc = $2 where id = $1", [r.id, encryptToken(decryptToken(r.revoke_token_enc, aad, keys), aad, keys)]);
+      idRotated++;
+    } catch (e) {
+      if (!(e instanceof TokenDecryptError)) throw e;
+      // Only used for a best-effort revoke on account deletion: drop it rather than fail the rotation.
+      await pool.query("update user_identities set revoke_token_enc = null where id = $1", [r.id]);
+      idFailed++;
+    }
+  }
+  console.log(`apple revoke tokens: ${idRotated} re-encrypted, ${idFailed} undecryptable (cleared; refreshed at the next Apple sign-in)`);
   await pool.end();
   if (failed) process.exitCode = 1;
 }

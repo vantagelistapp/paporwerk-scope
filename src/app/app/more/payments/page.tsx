@@ -8,6 +8,7 @@ import { planFor } from "@/lib/plans";
 import { ConnectControls, InvoiceDefaultsForm, PaymentLinkForm } from "@/components/invoices/payments-settings";
 import { InvoicingUpgradeCard } from "@/components/invoices/invoice-rows";
 import { disconnectConnectAction, refreshConnectAction, saveInvoiceDefaultsAction, savePaymentLinkAction, startConnectAction } from "./actions";
+import { WebOnly, WebPurchaseOnly } from "@/components/shell/store-gate";
 
 export const metadata = { title: "Payments & invoices" };
 
@@ -79,8 +80,12 @@ export default async function PaymentsSettingsPage({ searchParams }: { searchPar
           </div>
         ) : !o.planAllows ? (
           <div className="space-y-3">
-            <p className="text-sm text-muted">Online invoice payments are part of the Pro and Business plans (you&apos;re on {plan.name}).</p>
-            <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
+            <WebPurchaseOnly native={<p className="text-sm text-muted">Online invoice payments aren&apos;t included in your company&apos;s current plan.</p>}>
+              <div className="space-y-3">
+              <p className="text-sm text-muted">Online invoice payments are part of the Pro and Business plans (you&apos;re on {plan.name}).</p>
+              <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
+              </div>
+            </WebPurchaseOnly>
           </div>
         ) : !o.currencySupported ? (
           <p className="text-sm text-muted">Online payments are available for USD, CAD, AUD, EUR, GBP and NZD. Change your currency in Company profile to use them.</p>
@@ -95,7 +100,11 @@ export default async function PaymentsSettingsPage({ searchParams }: { searchPar
             ) : (
               <p className="text-sm text-muted">Connect a Stripe account (or create one in a few minutes). Stripe asks for your business and bank details; we never see them.</p>
             )}
-            <ConnectControls connected={!!o.connect} canManage={o.canManage} start={startConnectAction} refresh={refreshConnectAction} disconnect={disconnectConnectAction} />
+            <WebOnly
+              native={<p className="rounded-xl bg-surface-2 px-3.5 py-3 text-sm text-muted" data-testid="connect-in-browser">To set up or change online payments, open Scope in a web browser on your computer or phone (More → Payments &amp; invoices). Stripe&apos;s onboarding can&apos;t be completed inside the app.</p>}
+            >
+              <ConnectControls connected={!!o.connect} canManage={o.canManage} start={startConnectAction} refresh={refreshConnectAction} disconnect={disconnectConnectAction} />
+            </WebOnly>
           </div>
         )}
       </Panel>

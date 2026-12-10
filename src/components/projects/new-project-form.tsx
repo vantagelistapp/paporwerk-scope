@@ -16,6 +16,7 @@ import type { ClientTemplate } from "@/components/templates/types";
 import { TemplateLibrary } from "@/components/templates/library";
 import { TemplateItemPicker } from "@/components/templates/item-picker";
 import { newRequestId, useTemplateItems } from "@/components/templates/use-template-items";
+import { WebPurchaseOnly } from "@/components/shell/store-gate";
 
 /** Friendly, contractor-facing names for the project modes (the mode semantics are unchanged). */
 export const PROJECT_TYPE_META: Record<ProjectMode, { label: string; icon: LucideIcon; blurb: string }> = {
@@ -99,7 +100,7 @@ export function NewProjectForm({ properties, customers, defaultMode, defaultProp
       {limitHit && (
         <div role="alert" className="rounded-2xl border border-warning/40 bg-warning-soft px-4 py-3 text-[15px] text-warning">
           {err?.error ?? limitMessage}{" "}
-          <Link href="/app/more/plan" className="font-semibold underline underline-offset-2">See plans and usage</Link>
+          <WebPurchaseOnly inline><Link href="/app/more/plan" className="font-semibold underline underline-offset-2">See plans and usage</Link></WebPurchaseOnly>
         </div>
       )}
       {err && !("limit" in err) && <FormError message={err.error} />}

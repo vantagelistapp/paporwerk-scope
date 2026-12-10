@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { ChevronRight, Receipt } from "lucide-react";
-import { Card, CardBody, LinkButton } from "@/components/ui";
+import { Card } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { formatMoney } from "@/lib/calc/decimal";
 import { fmtIsoDate } from "@/lib/invoicing/terms";
 import { BILLING_TYPE_LABELS } from "@/lib/invoicing/document";
 import type { InvoiceDisplayStatus } from "@/lib/invoicing/math";
 import { InvoiceStatusBadge } from "./status-badge";
+import { PlanFeatureCard } from "@/components/billing/plan-feature-card";
 
 export interface InvoiceRowView {
   id: string;
@@ -58,18 +59,18 @@ export function InvoiceRows({ rows, showProject }: { rows: InvoiceRowView[]; sho
 /** Honest plan message: invoicing is a Solo+ feature. */
 export function InvoicingUpgradeCard({ planName }: { planName: string }) {
   return (
-    <Card data-testid="invoicing-upgrade">
-      <CardBody className="flex flex-col gap-4 sm:flex-row sm:items-center">
-        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent"><Receipt className="size-6" /></div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold">Invoices are part of Solo, Pro and Business</h2>
-          <p className="mt-1 text-sm text-muted">
-            Your {planName} plan doesn&apos;t include invoicing. With it you turn an approved scope or accepted estimate into deposit, progress and final invoices, record
-            payments, and send clients a secure invoice link. Estimates and existing invoices stay viewable.
-          </p>
-        </div>
-        <LinkButton href="/app/more/plan" variant="accent">See plans</LinkButton>
-      </CardBody>
-    </Card>
+    <PlanFeatureCard
+      testId="invoicing-upgrade"
+      icon={<Receipt />}
+      feature="Estimates & invoices"
+      keeps="Estimates and existing invoices stay viewable."
+      title="Invoices are part of Solo, Pro and Business"
+      body={
+        <>
+          Your {planName} plan doesn&apos;t include invoicing. With it you turn an approved scope or accepted estimate into deposit, progress and final invoices, record
+          payments, and send clients a secure invoice link. Estimates and existing invoices stay viewable.
+        </>
+      }
+    />
   );
 }

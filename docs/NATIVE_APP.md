@@ -48,7 +48,11 @@ What the shell adds on top of the website (this is also what keeps App Review ha
   email/password and Sign in with Apple work.
 
 The web app detects the shell (`src/lib/native.ts`: `window.Capacitor` or the
-`PaporwerkScopeApp/1` user-agent suffix) and hides the "Add to Home Screen" hint there.
+`PaporwerkScopeApp/1` user-agent suffix) and hides the "Add to Home Screen" hint there. Store rules
+for purchases live in `src/lib/store-policy.ts` (see §9): a script in the root layout marks `<html>`
+with `native-shell`, `native-ios|android` and `store-restricted` before the first paint, the server
+checks the same user agent (`purchaseUiAllowedForRequest()`), and `src/proxy.ts` sends `/pricing` and
+`/about` back into the app.
 
 ## 2. Accounts you need (costs checked Dec 2026)
 
@@ -205,9 +209,21 @@ Assets (generated, `native/assets/`): `icon-1024.png` (App Store), `play-store-i
 - **Age rating**: 4+ / Everyone (no user-to-user chat, no UGC sharing to the public).
 - **Support URL**: `<host>/support`. **Privacy policy URL**: `<host>/privacy` (required by both stores).
 - **Sign-in for review**: create a demo company with sample projects and give App Review / Play the
-  email + password (both stores require working credentials). Also mention that accounts are
-  created in-app ("Get started") and that **in-app account deletion** is required by Apple
-  (guideline 5.1.1(v)) — see NEEDS_JOHN.
+  email + password (both stores require working credentials). Use a password account (not Apple /
+  Google) on the **Pro** plan (`npx tsx scripts/set-plan.ts <org-id> pro`) so reviewers see change
+  orders, invoices and reports without hitting a plan note. Suggested review note:
+
+  > Scope is a field documentation tool for contractors. Demo login: <email> / <password>. Accounts are
+  > created in the app with "Get started" (free). Subscriptions are sold only on our website to
+  > businesses; the app contains no purchasing and no links to buy (guideline 3.1.3(f)). Delete
+  > account: More → Account → Delete account (password + typing DELETE). Please create your own
+  > account with "Get started" to test deletion, so the demo account stays available. Native features:
+  > push notifications (More → Notification settings), camera and microphone capture, offline capture.
+
+  Re-create the demo account if a reviewer deletes it anyway.
+- **Account deletion URL** (Play Console → App content → Data safety → "Delete account URL"):
+  `<host>/account-deletion` (public page: in-app steps, how to request deletion without signing in,
+  what is deleted and kept). Apple: no URL field, the in-app path is what counts.
 
 ### Apple privacy "nutrition label" (App Store Connect → App Privacy)
 
@@ -263,13 +279,44 @@ Other things App Review checks that apply here:
 - **4.8 Sign in with Apple**: required when an app offers third-party sign-in. Inside the app we
   hide Google sign-in; Sign in with Apple appears once its env vars are set (docs/OAUTH_SETUP.md).
   Email/password alone is also acceptable.
-- **5.1.1(v) Account deletion**: apps that let people create accounts must let them delete the
-  account in the app. Not built yet → listed in NEEDS_JOHN.
-- **3.1.1 In-app purchase**: Scope's subscriptions are bought on the website (Stripe). The app must
-  not show "Upgrade/Buy" buttons or links to the web checkout on iOS unless you use Apple's rules
-  for external purchase links (US storefront allows a link since 2025; elsewhere it doesn't). The
-  plan page in the iOS app should say "Manage your plan on paporwerk.com" — listed in NEEDS_JOHN.
-- **2.1 Completeness**: give reviewers a working demo login with data.
+- **5.1.1(v) Account deletion** (built): More → Account → **Delete account**
+  (`/app/more/account/delete`). Per company it shows what happens: only member → the company is
+  deleted with the account; other owner exists or not an owner → you leave; only owner with other
+  members → "Make someone else the owner" or "Delete the company too" (type its name). Re-auth:
+  password, or a sign-in within the last 15 minutes for Apple/Google-only accounts; then type DELETE.
+  It cancels the company's Stripe subscription (no-op while billing is off), revokes QuickBooks /
+  Google Calendar tokens and the **Sign in with Apple token** (Apple requires revocation; the refresh
+  token from each Apple sign-in is now stored encrypted for this), deletes the database rows, signs
+  out every device and removes stored files in a background job. Google Play also needs the public
+  `/account-deletion` URL (above). Service: `src/server/services/account-deletion.ts`.
+- **3.1.1 / 3.1.3(f) purchases** (built, conservative): inside both store apps there are **no prices,
+  no upgrade / "See plans" buttons, no checkout or billing-portal buttons and no links or calls to
+  action to buy on the web**. Plan & usage shows the current plan, usage and what the plan includes,
+  with "Plan changes aren't available in the app."; feature upgrade cards (change orders, invoicing,
+  reports, QuickBooks, online payments, templates, team roles, branded exports, project limits) show
+  "This isn't included in your company's current plan." `/pricing` and `/about` redirect back into
+  the app, pricing links are hidden, and checkout / portal actions refuse app requests.
+  *Why conservative (checked Dec 10, 2026):* since May 2025 Apple lets **US-storefront** apps link to
+  web purchases without an entitlement, but the Ninth Circuit (Dec 2025) allowed Apple to charge some
+  commission on linked purchases and the amount is still being set by the district court (2026), and
+  every other storefront still forbids such links without an entitlement. A free companion app to a
+  business web service with no purchasing and no calls to action (guideline 3.1.3(f)) is accepted
+  everywhere and needs no per-storefront code. Google Play: US external-payment links became allowed
+  after Epic v. Google (Oct 2025) but through Google's programs and fees, and outside the US Play
+  Billing / enrolment is required — same conservative treatment on Android. To relax it later, edit
+  `PURCHASE_RESTRICTED_PLATFORMS` in `src/lib/store-policy.ts`.
+- **Flows that can't finish in a web view**: Connect QuickBooks / Google Calendar and Stripe Connect
+  onboarding open other sites in the system browser, which doesn't share the app's sign-in. In the app
+  those buttons are replaced with "open Scope in a web browser to connect"; syncing then works in the
+  app. Google is also hidden from "Connect a sign-in method" on the Account screen in the app.
+- **4.8 Sign in with Apple**: verified — Google sign-in is hidden on welcome, login, register,
+  invite and Account screens inside the app (`signInProviders()`), so Apple is not mandatory; with
+  Apple configured it shows.
+- **2.1 Completeness / no broken links**: the Support page no longer says "coming soon" when
+  `NEXT_PUBLIC_SUPPORT_EMAIL` is unset, but App Review wants a working contact: set it before
+  submitting. Permission strings are present for camera, microphone, speech recognition, photo
+  library and photo-library add (Info.plist) and camera / microphone / notifications (Android).
+  External links (maps, client invoice / signing links, photos) open in the system browser.
 
 Google Play is less strict about web wrappers, but requires the Data safety form, a privacy policy,
 the target API level (Android 15+/API 35+ for new apps; the project targets API 37), and the

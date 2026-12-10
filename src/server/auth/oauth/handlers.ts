@@ -7,7 +7,7 @@ import { rateLimit } from "@/server/auth/rate-limit";
 import { safeEqual, sha256 } from "@/server/auth/crypto";
 import { readFormDataLimited } from "@/server/auth/api";
 import { safeNext } from "@/server/auth/redirect";
-import { linkIdentity, linkingSession, OAuthSignInError, resolveOAuthSignIn } from "@/server/services/identities";
+import { linkIdentity, linkingSession, OAuthSignInError, rememberRevokeToken, resolveOAuthSignIn } from "@/server/services/identities";
 import { JwtError } from "./jwt";
 import { authorizeUrl, exchangeCode, isOAuthProvider, OAuthFlowError, providerConfig, type OAuthProviderId } from "./providers";
 import { clearFlowCookieOptions, FLOW_COOKIE, flowCookieOptions, newFlow, sealFlow, unsealFlow, type FlowState } from "./flow-state";
@@ -119,12 +119,14 @@ export async function oauthCallback(req: NextRequest, providerRaw: string): Prom
       const link = await linkingSession(flow.linkUserId, flow.linkSessionId);
       if (!link) return errorRedirect("login", "link_expired", provider);
       await linkIdentity({ orgId: link.orgId, userId: link.userId, ip }, profile);
+      await rememberRevokeToken(profile);
       return redirectTo(`/app/more/account?linked=${provider}`);
     }
 
     const next = safeNext(flow.next);
     const inviteToken = /^\/invite\/([A-Za-z0-9_-]{20,100})$/.exec(next)?.[1] ?? null;
     const r = await resolveOAuthSignIn(profile, { registrationOpen: env().REGISTRATION_OPEN, ip, inviteToken });
+    await rememberRevokeToken(profile);
     // Never carry a pre-existing session across a login (fixation / account switching on shared devices).
     await destroySession();
     await createSession(r.userId, r.orgId);

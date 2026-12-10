@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Container, PageIntro, Prose } from "./primitives";
 
-export const LEGAL_LAST_UPDATED = "December 5, 2026";
+export const LEGAL_LAST_UPDATED = "December 10, 2026";
 
 /** Shared shell for long-form policy pages: intro, table of contents, draft notice, body. */
 export function LegalPage({ eyebrow, title, intro, toc, children }: { eyebrow: string; title: string; intro: ReactNode; toc: { id: string; label: string }[]; children: ReactNode }) {

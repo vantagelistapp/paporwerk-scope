@@ -24,7 +24,7 @@ function isActive(path: string, href: string, exact?: boolean) {
  * mockup with their own back/close bar, so the tab bar only shows on the top-level screens.
  */
 export function hidesBottomNav(path: string) {
-  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || /^\/app\/invoices\/[^/]+/.test(path) || /^\/app\/schedule\/[^/]+/.test(path) || path.startsWith("/app/notifications") || path.startsWith("/app/capture");
+  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || /^\/app\/invoices\/[^/]+/.test(path) || /^\/app\/schedule\/[^/]+/.test(path) || path.startsWith("/app/notifications") || path.startsWith("/app/capture") || path.startsWith("/app/more/account/delete");
 }
 
 /** Field techs have no Reports (documents carry prices): that tab becomes their Schedule. */

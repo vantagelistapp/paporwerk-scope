@@ -42,6 +42,7 @@ const LAZY_HANDLERS: Record<string, () => Promise<unknown>> = {
   "push.send": () => import("@/server/services/push"),
   "qbo.sync": () => import("@/server/integrations/quickbooks/sync"),
   "gcal.sync": () => import("@/server/integrations/google/sync"),
+  "storage.purge_org": () => import("@/server/services/account-deletion"),
 };
 
 export async function runPendingJobs(limit = 10): Promise<number> {

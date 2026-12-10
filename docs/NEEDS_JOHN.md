@@ -8,10 +8,9 @@ Full steps: **docs/NATIVE_APP.md**. Everything is built and OFF; nothing sends a
 - **Builds you need to do**: iOS on a Mac with Xcode (`CAP_SERVER_URL=https://<your domain> npm run native:sync && npm run native:open:ios` → Archive → upload); Android in Android Studio (`npm run native:open:android` → Generate Signed App Bundle). **Neither project has been compiled yet**: this environment could not download the Android SDK (network policy) and has no Xcode. Both are stock Capacitor 9 projects with small edits, but expect to fix trivia on first build.
 - **Run the worker** (`npm run worker`) for timely push retries (pushes still go out right after the triggering request without it).
 - **Before App Store submission (Apple will reject without these)**:
-  - **In-app account deletion** (guideline 5.1.1(v)) is not built — today deletion is "ask support". Needs a product decision (delete user only vs. whole company when the owner leaves) and a small feature.
-  - **No subscription purchase links inside the iOS app** (guideline 3.1.1): the Plan page should say "manage your plan on the website" when opened in the iOS app, unless you go through Apple's external-link entitlement. Not changed yet.
-  - A **demo account with sample projects** for App Review and Play review.
-  - Privacy labels / Data safety answers: copy from docs/NATIVE_APP.md §7. Privacy policy URL `/privacy` must mention push tokens (one line to add to the policy text — legal wording is yours).
+  - In-app account deletion and the purchase-free plan page in the apps are now **built** — see "App Store / Play readiness" below.
+  - A **demo account with sample projects** for App Review and Play review (review-note text in docs/NATIVE_APP.md §7).
+  - Privacy labels / Data safety answers: copy from docs/NATIVE_APP.md §7. The privacy policy now mentions push tokens (draft wording, see legal review below).
 - **Real-device checks**: camera + voice notes inside the app (iOS and Android), push on a real iPhone (sandbox then TestFlight) and Android phone, offline cold start (airplane mode → open app → "Open offline capture"), universal links, Android back button, status bar in light and dark theme.
 - Decisions made on your behalf (say "fine" or change):
   - **App id `com.paporwerk.scope`**, store name **"Paporwerk Scope"**, home-screen label **"Scope"** (the full name gets truncated under the icon).
@@ -104,6 +103,30 @@ Full steps: **docs/INTEGRATIONS_SETUP.md**. Both are built and **OFF**. Tested o
   - **Crew**: visits = schedule events the person is assigned to; hours count timed visits only (all-day visits are listed separately); "punch closed" = items they marked done.
   - Comparisons: this month vs the same days last month, quarter vs the same days last quarter, YTD vs last year's YTD, last 12 months vs the 12 before, custom vs the same number of days before.
   - The project-type filter uses the project's mode (Quick Scope, Walkthrough, …). There is **no trade filter**: projects don't have one trade (trades live on scope items), so it would mislead.
+
+## App Store / Play readiness (account deletion + no purchase UI in the apps)
+Built and tested; details in docs/NATIVE_APP.md §7 and §9.
+- **Legal review needed (privacy page wording is a draft)**: `/privacy#deletion`, `/account-deletion` and the in-app "What's kept" list (`src/lib/account-deletion.ts`). Please have counsel confirm:
+  - **Deleting a company deletes everything**, including signed documents, signature certificates, sent invoices and payments. My reasoning: the contractor is the controller of those business records and we are their processor; their clients got their own copies (signed PDF download on the signing page, invoice PDF). Scope warns before deletion ("Client links … stop working", "Export your data first"). If you'd rather keep signed records for N years, that's a bigger change (an org "tombstone" that keeps only signed PDFs).
+  - **Companies a person leaves keep their records**, including documents the person prepared: issued/signed documents keep the preparer's name because changing them would break their integrity hash. Their email is scrubbed from that company's activity log and accepted-invitation rows; their IPs are removed from audit entries; `created_by` style links become null.
+  - We keep a **deletion record without name/email** (account id, company ids, counts, date) in `audit_events` (org null). Account ids are pseudonymous; counsel may want a retention limit.
+  - **Database backups**: the wording says copies remain "until those backups roll over on their normal schedule". Check Railway's actual backup retention and put the number in the privacy page.
+  - Stripe keeps our subscription invoices (tax); a contractor's own Stripe Connect account is not deleted (it's theirs).
+- **Set `NEXT_PUBLIC_SUPPORT_EMAIL`** before submitting: the Support page and `/account-deletion` ("Can't sign in?") need a real contact for App Review and Google Play's deletion-request requirement. Without it they fall back to "ask your owner/admin or use Forgot password".
+- **Play Console**: Data safety → "Delete account URL" = `https://<host>/account-deletion`.
+- **Sign in with Apple token revocation** needs nothing extra: it uses the existing `APPLE_*` keys. Tokens are stored only for Apple sign-ins made after this deploy; older Apple users are simply not revoked (best effort, logged in the deletion record).
+- **Stripe**: if a company with a live subscription is deleted while billing is OFF, nothing can be called; the server logs `MANUAL REVIEW NEEDED` and the deletion record has `billing_off` — cancel it by hand in Stripe. With billing ON, the subscription is cancelled immediately (no proration/refund); a Stripe error stops the deletion.
+- **Real-device checks**: delete an account inside the iOS and Android app (and see it land on the confirmation page), check the Plan page and an upgrade card show no prices or buttons in the app, tap the header logo on Support (should go back into the app).
+- Decisions made on your behalf (say "fine" or change):
+  - **Conservative purchase rule on both iOS and Android**: no prices, upgrade / "See plans" buttons, checkout, billing portal, or links/calls to action to buy, anywhere in the apps (guideline 3.1.3(f) "free stand-alone companion app"). Not using the US-only external-link allowance: its commission is still being decided in court (2026) and other storefronts forbid it. One switch to change: `PURCHASE_RESTRICTED_PLATFORMS` in `src/lib/store-policy.ts`.
+  - App copy: "Plan changes aren't available in the app." and "This isn't included in your company's current plan." (no mention of the website, to stay clear of anti-steering).
+  - `/pricing` and `/about` (the pages with prices) redirect back into the app when opened inside it.
+  - Account deletion rules: only member → company deleted with the account; others → you just leave; **only owner with other members → blocked** until you transfer ownership (you become admin) or explicitly delete the company too (typing its name; everyone else loses access).
+  - Re-authentication: password; for Apple/Google-only accounts a sign-in within the last 15 minutes (same rule as "Set a password"). Confirmation word: DELETE.
+  - Any role (including field techs and viewers) can delete their own account.
+  - Deletion is **immediate**, no grace period / undo. Say if you want a 7- or 30-day "scheduled deletion" instead (Apple allows it if it's clearly explained).
+  - Connect QuickBooks / Google Calendar / Stripe onboarding are replaced in the apps by "open Scope in a web browser to connect" (those sign-in pages open in Safari/Chrome, which don't share the app's session).
+  - Corrected two inaccurate claims while there: the privacy page said users can delete individual projects (there is no project deletion; it now says photos and voice notes), and the project-limit error no longer says "or upgrade".
 
 # What needs John (eight-feature build, Dec 2026)
 

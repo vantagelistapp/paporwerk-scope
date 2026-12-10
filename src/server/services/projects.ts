@@ -107,7 +107,7 @@ export async function createProject(ctx: OrgContext, input: z.input<typeof Proje
   const plan = planFor(ctx.plan);
   const outer = opts.tx ?? db;
   if (plan.activeProjects !== null && (await activeProjectCount(ctx, outer)) >= plan.activeProjects)
-    throw limitReached(`The ${plan.name} plan includes ${plan.activeProjects} active projects. Complete or archive one, or upgrade.`);
+    throw limitReached(`The ${plan.name} plan includes ${plan.activeProjects} active projects. Complete or archive one to start another.`);
   const prop = await ownedOrNull(ctx, properties, d.propertyId, "Property", outer);
   await ownedOrNull(ctx, customers, d.customerId, "Customer", outer);
   return outer.transaction(async (tx) => {

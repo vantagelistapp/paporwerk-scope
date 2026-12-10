@@ -220,6 +220,12 @@ export const userIdentities = pgTable(
     subject: text("subject").notNull(), // provider's stable `sub`
     email: text("email"), // email the provider reported at link time (may be an Apple private-relay address)
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    /**
+     * Sign in with Apple only: the latest refresh token, AES-256-GCM encrypted (integrations/crypto,
+     * AAD `identity:<provider>:<subject>`). Kept solely so account deletion can revoke the app's
+     * access at Apple (POST /auth/revoke), as App Review requires. Null for Google / older links.
+     */
+    revokeTokenEnc: text("revoke_token_enc"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("user_identities_provider_subject_uq").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
