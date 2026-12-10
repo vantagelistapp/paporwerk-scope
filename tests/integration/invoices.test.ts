@@ -35,6 +35,7 @@ import {
 import { clearEstimateResponse, createEstimate, listProjectEstimates, markEstimateSent, recordEstimateResponse } from "@/server/services/estimate-flow";
 import { getInvoicePdf, recordInvoiceView, resolveInvoiceToken } from "@/server/services/invoice-public";
 import { paymentsOverview, savePaymentLink } from "@/server/payments";
+import { todayIso } from "@/lib/invoicing/terms";
 
 async function joinAs(owner: OrgContext, role: Role): Promise<OrgContext> {
   const tag = randomUUID().slice(0, 8);
@@ -128,6 +129,21 @@ describe("contract basis + building invoices", () => {
     expect(sent.overContractAmount).toBe("50.0000");
   });
 
+  it("recording a payment on a draft runs the same over-contract guard as sending", async () => {
+    const ctx = await makeTenant();
+    const p = await contracted(ctx);
+    const inv = await createInvoice(ctx, p.id, { type: "full" });
+    await addInvoiceLine(ctx, inv.id, { description: "Unbudgeted extra", unitPrice: "50", taxable: false });
+    const pay = { amount: "100", method: "check" as const, receivedOn: "2026-12-01" };
+    await expect(recordPayment(ctx, inv.id, pay)).rejects.toBeInstanceOf(OverContractError);
+    expect((await db.select().from(invoicePayments).where(eq(invoicePayments.invoiceId, inv.id)))).toHaveLength(0);
+    expect((await db.select().from(invoices).where(eq(invoices.id, inv.id)))[0].status).toBe("draft");
+    const r = await recordPayment(ctx, inv.id, pay, { confirmOverContract: true });
+    expect(r.invoice).toMatchObject({ status: "partially_paid", overContractAmount: "50.0000", overContractConfirmedBy: ctx.userId });
+    const [a] = await db.select().from(auditEvents).where(and(eq(auditEvents.entityId, inv.id), eq(auditEvents.action, "invoice.payment_record")));
+    expect((a.metadata as Record<string, unknown>).overContract).toBe("50.00");
+  });
+
   it("works without a contract (fixed deposit / own lines only)", async () => {
     const ctx = await makeTenant();
     const p = await createProject(ctx, { name: "No contract" });
@@ -217,6 +233,20 @@ describe("payments, status, void", () => {
     expect((await billedToDate(ctx, p.id)).total).toBe("100.00");
     expect(await codeOf(recordPayment(ctx, inv2.id, { amount: "1", method: "cash", receivedOn: "2026-12-01" }))).toBe("invalid");
     expect(await codeOf(markInvoiceSent(ctx, inv2.id))).toBe("invalid");
+  });
+
+  it("summary totals only add up invoices in the organization's currency", async () => {
+    const ctx = await makeTenant();
+    const p = await createProject(ctx, { name: "Two currencies" });
+    const a = await createInvoice(ctx, p.id, { type: "deposit", amount: "100" });
+    const b = await createInvoice(ctx, p.id, { type: "deposit", amount: "70" });
+    await markInvoiceSent(ctx, a.id);
+    await markInvoiceSent(ctx, b.id);
+    await db.update(invoices).set({ currency: "EUR" }).where(eq(invoices.id, b.id));
+    await recordPayment(ctx, b.id, { amount: "20", method: "cash", receivedOn: todayIso() });
+    const { summary, rows } = await listInvoices(ctx, {});
+    expect(rows).toHaveLength(2);
+    expect(summary).toMatchObject({ currency: "USD", outstanding: "100.00", openCount: 1, paidThisMonth: "0.00", otherCurrencyCount: 1 });
   });
 
   it("lists with filters, totals and a derived overdue status", async () => {
@@ -395,5 +425,20 @@ describe("invoice PDF", () => {
     expect(text).toContain("Deposit");
     expect(text).toContain("$148.50");
     expect(text).toContain("$100.00"); // balance due
+  });
+
+  it("a voided invoice tells the client only that it was voided (the reason is internal)", async () => {
+    const ctx = await makeTenant();
+    const p = await contracted(ctx);
+    const inv = await createInvoice(ctx, p.id, { type: "deposit", amount: "100" });
+    const { token } = await createInvoiceLink(ctx, inv.id);
+    await voidInvoice(ctx, inv.id, "Client is slow to pay, rebill later");
+    const r = await resolveInvoiceToken(token);
+    expect(r.state).toBe("ok");
+    if (r.state !== "ok") return;
+    expect(JSON.stringify(r.document)).not.toContain("slow to pay");
+    const text = (await pdfPagesText((await getInvoicePdf(ctx, inv.id)).pdf)).join("\n");
+    expect(text).toContain("This invoice was voided");
+    expect(text).not.toContain("slow to pay");
   });
 });

@@ -21,7 +21,7 @@ export interface InvoiceActions {
   revokeLink: () => R;
   reopen: () => R;
   void: (reason: string) => R;
-  recordPayment: (input: { amount: string; method: (typeof PAYMENT_METHODS)[number]; receivedOn: string; reference: string; note: string }) => R<{ status: string; balance: string }>;
+  recordPayment: (input: { amount: string; method: (typeof PAYMENT_METHODS)[number]; receivedOn: string; reference: string; note: string }, opts?: { confirmOverContract?: boolean }) => Confirmable<{ status: string; balance: string }>;
   removePayment: (paymentId: string, reason: string) => R;
   update: (input: Record<string, unknown>) => R;
   addLine: (input: { description: string; quantity: string; unitPrice: string; unit: string | null; taxable: boolean }) => R;
@@ -226,9 +226,10 @@ function PaymentSheet({ balance, currency, today, onClose, action }: { balance: 
   const [receivedOn, setReceivedOn] = useState(today);
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
-  const submit = () => {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const submit = (confirmOverContract = false) => {
     if (!method) return;
-    run(() => action({ amount, method, receivedOn, reference, note }), onClose);
+    run(() => action({ amount, method, receivedOn, reference, note }, { confirmOverContract }), (d) => ("confirm" in d ? setConfirm(d.confirm) : onClose()));
   };
   return (
     <Sheet
@@ -236,9 +237,18 @@ function PaymentSheet({ balance, currency, today, onClose, action }: { balance: 
       onClose={onClose}
       title="Record payment"
       footer={
-        <Button size="lg" className="w-full" disabled={pending || !method || !amount.trim()} onClick={submit} data-testid="payment-save">
-          {pending ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />} Record {amount.trim() ? formatMoneySafe(amount, currency) : "payment"}
-        </Button>
+        confirm ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="secondary" size="lg" onClick={() => setConfirm(null)}>Go back</Button>
+            <Button variant="danger" size="lg" disabled={pending} onClick={() => submit(true)} data-testid="payment-confirm">
+              {pending ? <Loader2 className="size-5 animate-spin" /> : null} Record anyway
+            </Button>
+          </div>
+        ) : (
+          <Button size="lg" className="w-full" disabled={pending || !method || !amount.trim()} onClick={() => submit()} data-testid="payment-save">
+            {pending ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />} Record {amount.trim() ? formatMoneySafe(amount, currency) : "payment"}
+          </Button>
+        )
       }
     >
       <div className="space-y-4">
@@ -263,6 +273,11 @@ function PaymentSheet({ balance, currency, today, onClose, action }: { balance: 
         <Field label="Note (optional)" htmlFor="pay-note">
           <Textarea id="pay-note" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} className="min-h-20" />
         </Field>
+        {confirm ? (
+          <p className="flex gap-2 rounded-2xl border border-warning/40 bg-warning-soft p-4 text-sm" role="alert" data-testid="payment-over-contract">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" /> This draft is marked as sent when you record a payment. {confirm}
+          </p>
+        ) : null}
         <FormError message={error} />
       </div>
     </Sheet>

@@ -461,12 +461,13 @@ export async function getAnnotation(ctx: OrgContext, photoId: string): Promise<A
 
 /**
  * Field techs may mark up any photo on a project they're assigned to (tenancy already hides the
- * others), but never overwrite or remove markup someone else saved. Everyone else with capture
- * access may edit any markup.
+ * others), but never overwrite or remove markup someone else saved — even on a photo they took
+ * (annotations.created_by = whoever saved the markup last). Everyone else with capture access may
+ * edit any markup.
  */
-function assertMayMarkUp(ctx: OrgContext, photo: Photo, existing: Annotation | undefined) {
+function assertMayMarkUp(ctx: OrgContext, existing: Annotation | undefined) {
   if (effectiveRole(ctx) !== "field_tech") return;
-  if (existing && existing.createdBy !== ctx.userId && photo.createdBy !== ctx.userId) {
+  if (existing && existing.createdBy !== ctx.userId) {
     throw forbidden("This photo's markup was saved by someone else. Field techs can only change their own markup.");
   }
 }
@@ -488,7 +489,7 @@ export async function saveAnnotations(ctx: OrgContext, photoId: string, shapesIn
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
   const [prev] = await db.select().from(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).limit(1);
-  assertMayMarkUp(ctx, p, prev);
+  assertMayMarkUp(ctx, prev);
   let shapes: AnnotationShape[] = parseAnnotationShapes(shapesInput);
   if (!shapes.length) {
     await clearAnnotations(ctx, photoId);
@@ -502,7 +503,7 @@ export async function saveAnnotations(ctx: OrgContext, photoId: string, shapesIn
   const [row] = await db
     .insert(annotations)
     .values({ orgId: ctx.orgId, photoId, shapes, renderedKey, createdBy: ctx.userId })
-    .onConflictDoUpdate({ target: annotations.photoId, set: { shapes, renderedKey, updatedAt: new Date() }, setWhere: eq(annotations.orgId, ctx.orgId) })
+    .onConflictDoUpdate({ target: annotations.photoId, set: { shapes, renderedKey, createdBy: ctx.userId, updatedAt: new Date() }, setWhere: eq(annotations.orgId, ctx.orgId) })
     .returning();
   if (!row) {
     await storage().delete(renderedKey);
@@ -519,7 +520,7 @@ export async function clearAnnotations(ctx: OrgContext, photoId: string): Promis
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
   const [existing] = await db.select().from(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).limit(1);
-  assertMayMarkUp(ctx, p, existing);
+  assertMayMarkUp(ctx, existing);
   const [prev] = await db.delete(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).returning();
   if (prev?.renderedKey) await storage().delete(prev.renderedKey).catch(() => undefined);
   if (prev) await audit(ctx, "photo.annotations_clear", { type: "photo", id: photoId }, { projectId: p.projectId });

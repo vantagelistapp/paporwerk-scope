@@ -137,9 +137,9 @@ export async function voidInvoiceAction(projectId: string, invoiceId: string, re
   });
 }
 
-export async function recordPaymentAction(projectId: string, invoiceId: string, input: PaymentInputT): Promise<ActionResult<{ status: string; balance: string }>> {
-  return toResult(async () => {
-    const r = await recordPayment(await requireCtx(), invoiceId, input);
+export async function recordPaymentAction(projectId: string, invoiceId: string, input: PaymentInputT, opts: { confirmOverContract?: boolean } = {}): Promise<Confirmable<{ status: string; balance: string }>> {
+  return confirmable(async () => {
+    const r = await recordPayment(await requireCtx(), invoiceId, input, { confirmOverContract: opts.confirmOverContract });
     reval(projectId, invoiceId);
     return { status: r.invoice.status, balance: r.invoice.balanceDue };
   });

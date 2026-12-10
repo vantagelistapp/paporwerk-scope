@@ -36,7 +36,7 @@ export interface InvoiceDocument {
   notes: string | null;
   /** How the client can pay online (shown on the PDF / page). */
   payOnline: { kind: "stripe" } | { kind: "link"; url: string } | { kind: "none" };
-  voidReason: string | null;
+  // No void reason here: it is an internal note (shown only on the contractor's invoice screen).
 }
 
 export const INVOICE_STATUS_META: Record<InvoiceDisplayStatus, { label: string; tone: "neutral" | "info" | "success" | "danger" | "warning" | "brand" }> = {

@@ -127,6 +127,18 @@ describe("saving markup", () => {
     // The owner can still change the tech's markup.
     expect(await saveAnnotations(owner, photoA.id, shape)).toBeTruthy();
     expect(((await getAnnotation(owner, photoA.id))!.shapes as unknown[]).length).toBe(1);
+    // …and once the office has saved over it, the tech can't overwrite or clear it any more.
+    await expect(saveAnnotations(asCapture(tech), photoA.id, shape)).rejects.toThrow(/someone else/i);
+  });
+
+  it("a field tech who TOOK the photo still can't overwrite markup saved by office staff", async () => {
+    const { owner, estimator, tech, a } = await setup();
+    const mine = (await uploadPhoto(asCapture(tech), { projectId: a.id }, { buffer: await jpeg() })).photo;
+    const shape = [{ type: "arrow", x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.4, color: "#E5484D", width: 6 }];
+    await saveAnnotations(estimator, mine.id, shape);
+    await expect(saveAnnotations(asCapture(tech), mine.id, [...shape, { type: "pin", x: 0.5, y: 0.5, color: "#E5484D", size: 46 }])).rejects.toThrow(/someone else/i);
+    await expect(clearAnnotations(asCapture(tech), mine.id)).rejects.toThrow(/someone else/i);
+    expect(await getAnnotation(owner, mine.id)).toMatchObject({ createdBy: estimator.userId });
   });
 });
 

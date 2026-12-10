@@ -12,6 +12,7 @@ import { renderInvoicePdf } from "@/server/pdf/invoice";
 import { signedMediaUrl } from "@/server/storage";
 import { prepareBrandImages } from "@/server/pdf/images";
 import { onlinePaymentMode } from "@/server/payments";
+import { onlinePaymentCurrencySupported } from "@/server/payments/core";
 import { addressLines, orgBranding } from "./documents";
 import { getInvoice, hashInvoiceToken, type InvoiceParty, type InvoiceRow } from "./invoices";
 
@@ -53,10 +54,16 @@ export function buildInvoiceDocument(org: Org, inv: InvoiceRow, lines: Line[], p
       .filter((p) => p.status === "recorded")
       .map((p) => ({ receivedOn: p.receivedOn, method: PAYMENT_METHOD_LABELS[p.method as PaymentMethod] ?? p.method, amount: fix(p.amount), reference: p.source === "stripe" ? null : p.reference })),
     notes: inv.notes,
-    payOnline: onlinePaymentMode(org),
-    voidReason: inv.voidReason,
+    // Stripe "Pay now" only when the INVOICE's currency can be charged (Checkout uses its minor units).
+    payOnline: payOnlineFor(org, inv),
   };
 }
+function payOnlineFor(org: Org, inv: Pick<InvoiceRow, "currency">): InvoiceDocument["payOnline"] {
+  const mode = onlinePaymentMode(org);
+  if (mode.kind === "stripe" && !onlinePaymentCurrencySupported(inv.currency)) return org.paymentLinkUrl ? { kind: "link", url: org.paymentLinkUrl } : { kind: "none" };
+  return mode;
+}
+
 /** NUMERIC(14,4) → "123.40". */
 const fix = (v: string) => money2(dec(v));
 

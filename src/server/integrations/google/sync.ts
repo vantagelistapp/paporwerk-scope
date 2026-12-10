@@ -1,13 +1,14 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/server/db";
-import { integrationConnections, organizations, projects, scheduleEventAssignees, scheduleEvents, scheduleEventSync } from "@/server/db/schema";
+import { integrationConnections, memberships, organizations, projects, scheduleEventAssignees, scheduleEvents, scheduleEventSync } from "@/server/db/schema";
 import { enqueue, kickJobs, registerJob } from "@/server/jobs";
+import type { DbOrTx } from "@/server/db";
 import { orgTimeZone } from "@/lib/schedule/time";
 import { MAX_SYNC_ATTEMPTS, retryDelayMs, type GoogleCalendarConfig } from "../config";
-import { findConnection, isConnected, logFinish, logStart, markNeedsReauth, touchConnection, updateSettings, withAdvisoryLock, type ConnectionRow, type SyncStatus } from "../connections";
+import { clearConnection, findConnection, isConnected, refreshTokenOf, logFinish, logStart, markNeedsReauth, touchConnection, updateSettings, withAdvisoryLock, type ConnectionRow, type SyncStatus } from "../connections";
 import { errorText, IntegrationError, isRetryable, ReauthRequiredError } from "../errors";
-import { gcalApi, gcalConfig } from "./client";
+import { gcalApi, gcalConfig, revokeGoogle } from "./client";
 import { buildGoogleEvent, calendarSummary, googleEventId, shouldExist } from "./mapping";
 
 /**
@@ -31,7 +32,9 @@ export const gcalSettings = (c: Pick<ConnectionRow, "settings">) => (c.settings 
 export type GcalJobPayload =
   | { kind: "event"; orgId: string; eventId: string; onlyUserId?: string; attempt?: number; deletes?: { userId: string; calendarId: string | null; externalId: string }[] }
   | { kind: "user"; orgId: string; userId: string; attempt?: number }
-  | { kind: "delete"; orgId: string; userId: string; calendarId: string | null; externalId: string; label?: string | null; attempt?: number };
+  | { kind: "delete"; orgId: string; userId: string; calendarId: string | null; externalId: string; label?: string | null; attempt?: number }
+  /** A person was removed from the company: delete their synced copies, then revoke + clear their connection. */
+  | { kind: "offboard"; orgId: string; userId: string; removedAt: string; attempt?: number; deletes: { calendarId: string | null; externalId: string }[] };
 
 type EventRow = typeof scheduleEvents.$inferSelect;
 
@@ -163,14 +166,78 @@ async function attempt(conn: ConnectionRow, entity: { id: string | null; label: 
   }
 }
 
+/** Connected calendars of people who are STILL members of the org (a removed teammate never receives updates). */
 async function userConnections(orgId: string, userIds: string[]) {
   if (!userIds.length) return [];
-  const rows = await db.select().from(integrationConnections).where(and(eq(integrationConnections.orgId, orgId), eq(integrationConnections.provider, PROVIDER), inArray(integrationConnections.userId, userIds)));
-  return rows.filter(isConnected);
+  const rows = await db
+    .select({ c: integrationConnections })
+    .from(integrationConnections)
+    .innerJoin(memberships, and(eq(memberships.orgId, integrationConnections.orgId), eq(memberships.userId, integrationConnections.userId)))
+    .where(and(eq(integrationConnections.orgId, orgId), eq(integrationConnections.provider, PROVIDER), inArray(integrationConnections.userId, userIds)));
+  return rows.map((r) => r.c).filter(isConnected);
+}
+
+/** Revoke at Google (best effort) and wipe the stored tokens. */
+export async function revokeAndClearGoogle(c: ConnectionRow): Promise<boolean> {
+  const token = refreshTokenOf(c);
+  const revoked = token ? await revokeGoogle(gcalConfig(), token) : false;
+  await clearConnection(c, "disconnected");
+  return revoked;
+}
+
+/**
+ * Team removal. Runs inside removeMember's transaction: reads the person's synced copies in this
+ * org, drops their mappings, and either queues the offboard job (sync on and connected: delete the
+ * copies in Google first, then revoke) or — when sync is off — returns a callback that revokes and
+ * clears right after commit (nothing can be deleted remotely without the integration).
+ */
+export async function offboardCalendarUser(orgId: string, userId: string, tx: DbOrTx): Promise<{ queued: boolean; deletes: number; after: () => Promise<void> }> {
+  const maps = await tx
+    .select({ calendarId: scheduleEventSync.externalCalendarId, externalId: scheduleEventSync.externalId })
+    .from(scheduleEventSync)
+    .where(and(eq(scheduleEventSync.orgId, orgId), eq(scheduleEventSync.userId, userId), eq(scheduleEventSync.externalProvider, MAP_PROVIDER)));
+  await tx.delete(scheduleEventSync).where(and(eq(scheduleEventSync.orgId, orgId), eq(scheduleEventSync.userId, userId), eq(scheduleEventSync.externalProvider, MAP_PROVIDER)));
+  const conn = await findConnection(orgId, PROVIDER, userId, tx);
+  const noop = async () => {};
+  if (!conn || conn.status === "disconnected") return { queued: false, deletes: 0, after: noop };
+  if (gcalConfig().enabled && isConnected(conn)) {
+    await enqueue(GCAL_JOB, { kind: "offboard", orgId, userId, removedAt: new Date().toISOString(), attempt: 1, deletes: maps } satisfies GcalJobPayload, orgId, undefined, { tx, maxAttempts: 2 });
+    return { queued: true, deletes: maps.length, after: async () => kickJobs() };
+  }
+  return { queued: false, deletes: 0, after: async () => void (await revokeAndClearGoogle(conn)) };
+}
+
+async function runOffboard(cfg: GoogleCalendarConfig, p: Extract<GcalJobPayload, { kind: "offboard" }>) {
+  const conn = await findConnection(p.orgId, PROVIDER, p.userId);
+  if (!conn || conn.status === "disconnected") return { skipped: "not connected" };
+  // Re-invited and connected again since the removal: that's a new, legitimate connection.
+  const [member] = await db.select({ id: memberships.id }).from(memberships).where(and(eq(memberships.orgId, p.orgId), eq(memberships.userId, p.userId))).limit(1);
+  if (member && conn.connectedAt && conn.connectedAt.getTime() > Date.parse(p.removedAt)) return { skipped: "reconnected" };
+  const n = p.attempt ?? 1;
+  const left: typeof p.deletes = [];
+  if (cfg.enabled && isConnected(conn)) {
+    for (const d of p.deletes) {
+      try {
+        await deleteRemote(cfg, conn, d.calendarId, d.externalId);
+      } catch (e) {
+        if (e instanceof ReauthRequiredError) break; // tokens dead: nothing more we can delete
+        if (isRetryable(e) && n < MAX_SYNC_ATTEMPTS) left.push(d);
+        else console.warn("[gcal] offboard delete failed", errorText(e));
+      }
+    }
+  }
+  if (left.length) {
+    const at = new Date(Date.now() + retryDelayMs(n + 1, null));
+    await enqueue(GCAL_JOB, { ...p, attempt: n + 1, deletes: left } satisfies GcalJobPayload, p.orgId, at, { maxAttempts: 2 });
+    return { retrying: left.length };
+  }
+  const revoked = await revokeAndClearGoogle(conn);
+  return { ok: true, revoked };
 }
 
 export async function runGcalJob(p: GcalJobPayload) {
   const cfg = gcalConfig();
+  if (p.kind === "offboard") return runOffboard(cfg, p);
   if (!cfg.enabled) return { skipped: "Google Calendar sync is off" };
   const n = p.attempt ?? 1;
   if (p.kind === "delete") {

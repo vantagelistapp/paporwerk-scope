@@ -51,6 +51,7 @@ import { acceptedEstimate, pricingOf } from "./estimate-flow";
 import { addressLines } from "./documents";
 import { membersWith, notify } from "./notifications";
 import { afterInvoiceChange, afterPaymentChange } from "@/server/integrations/hooks";
+import { expireInvoiceCheckout } from "@/server/payments";
 
 /**
  * Invoices: created from the project's contract (approved / signed Scope of Work, or an accepted
@@ -491,8 +492,14 @@ export async function updateInvoice(ctx: OrgContext, id: string, input: InvoiceU
     }
     await audit(ctx, "invoice.update", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, fields: Object.keys(input) }, tx);
     return u;
-  });
+  }).then(afterDraftChange(ctx));
 }
+
+/** Draft edits change what is owed: close any Checkout session still open for the old amount. */
+const afterDraftChange = (ctx: OrgContext) => async <T extends InvoiceRow | { invoice: InvoiceRow }>(r: T): Promise<T> => {
+  await expireInvoiceCheckout(ctx.orgId, "invoice" in r ? r.invoice.id : r.id);
+  return r;
+};
 
 export async function addInvoiceLine(ctx: OrgContext, invoiceId: string, input: CustomLineInputT) {
   assertEdit(ctx);
@@ -505,7 +512,7 @@ export async function addInvoiceLine(ctx: OrgContext, invoiceId: string, input: 
     const u = await recalcTotals(ctx, tx, inv);
     await audit(ctx, "invoice.line_add", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, lineId: row.id, amount: row.amount }, tx);
     return { line: row, invoice: u };
-  });
+  }).then(afterDraftChange(ctx));
 }
 
 /** Partial update: no defaults (a missing field means "unchanged", never "reset to 1 / taxable"). */
@@ -545,7 +552,7 @@ export async function updateInvoiceLine(ctx: OrgContext, lineId: string, input: 
     const u = await recalcTotals(ctx, tx, inv);
     await audit(ctx, "invoice.line_update", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, lineId: line.id, fields: Object.keys(input) }, tx);
     return { line: row, invoice: u };
-  });
+  }).then(afterDraftChange(ctx));
 }
 
 export async function removeInvoiceLine(ctx: OrgContext, lineId: string) {
@@ -557,7 +564,7 @@ export async function removeInvoiceLine(ctx: OrgContext, lineId: string) {
     const u = await recalcTotals(ctx, tx, inv);
     await audit(ctx, "invoice.line_remove", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, description: line.description, amount: line.amount }, tx);
     return u;
-  });
+  }).then(afterDraftChange(ctx));
 }
 
 /* ═══════════════════════ Status ═══════════════════════ */
@@ -613,7 +620,7 @@ export async function reopenInvoice(ctx: OrgContext, id: string): Promise<Invoic
     const [u] = await tx.update(invoices).set({ status: "draft", updatedAt: new Date() }).where(inOrg(ctx, invoices, eq(invoices.id, inv.id))).returning();
     await audit(ctx, "invoice.reopen", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, from: inv.status }, tx);
     return u;
-  });
+  }).then(afterDraftChange(ctx));
 }
 
 export async function voidInvoice(ctx: OrgContext, id: string, reason: string): Promise<InvoiceRow> {
@@ -632,6 +639,7 @@ export async function voidInvoice(ctx: OrgContext, id: string, reason: string): 
     await audit(ctx, "invoice.void", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, total: inv.total, reason: why }, tx);
     return u;
   });
+  await expireInvoiceCheckout(ctx.orgId, voided.id);
   await afterInvoiceChange(ctx.orgId, voided.id);
   return voided;
 }
@@ -647,13 +655,16 @@ export const PaymentInput = z.object({
 });
 export type PaymentInputT = z.input<typeof PaymentInput>;
 
-/** Re-derives amountPaid / balance / status from recorded payments (inside the caller's lock). */
+/**
+ * Re-derives amountPaid / balance / status from recorded payments (inside the caller's lock).
+ * A draft stays a draft (callers that mean to send it pass status "sent"); a void stays void.
+ */
 export async function applyPayments(ctx: Pick<OrgContext, "orgId">, tx: DbOrTx, inv: InvoiceRow): Promise<InvoiceRow> {
   const [{ paid }] = await tx
     .select({ paid: sql<string>`coalesce(sum(${invoicePayments.amount}), 0)::text` })
     .from(invoicePayments)
     .where(and(eq(invoicePayments.orgId, ctx.orgId), eq(invoicePayments.invoiceId, inv.id), eq(invoicePayments.status, "recorded")));
-  const status = statusAfterPayments(inv.status as InvoiceStatus, inv.total, paid);
+  const status = inv.status === "draft" ? "draft" : statusAfterPayments(inv.status as InvoiceStatus, inv.total, paid);
   const now = new Date();
   const [u] = await tx
     .update(invoices)
@@ -672,25 +683,37 @@ export async function applyPayments(ctx: Pick<OrgContext, "orgId">, tx: DbOrTx, 
 
 /**
  * Tells the office a payment arrived: the invoice's creator plus owners/admins (people who can see
- * money only), minus the person who recorded it. "Paid in full" when the balance reaches zero.
- * Never throws (the payment is already committed).
+ * money only), minus the person who recorded it. "Paid in full" when the balance reaches exactly
+ * zero, "overpaid by …" when it went below zero, and a review flag for an online payment that landed
+ * on a draft or void invoice. Never throws (the payment is already committed).
  */
 export async function notifyPaymentReceived(
   target: { orgId: string; userId?: string | null },
   inv: Pick<InvoiceRow, "id" | "number" | "currency" | "createdBy" | "status" | "balanceDue">,
   payment: { id: string; amount: string },
   source: "manual" | "online",
+  flag: "draft" | "void" | null = null,
 ) {
   try {
     const money = new Set(await membersWith(target.orgId, "invoices.view"));
     const admins = await membersWith(target.orgId, "payments.manage");
     const to = [...new Set([...(inv.createdBy ? [inv.createdBy] : []), ...admins])].filter((u) => money.has(u) && u !== target.userId);
     const amount = formatMoney(payment.amount, inv.currency);
+    const balance = dec(inv.balanceDue);
+    const overpaid = inv.status === "paid" && balance.isNegative();
     const paid = inv.status === "paid";
+    const label = source === "online" ? "Online payment" : "Payment";
+    const n = flag
+      ? { kind: "invoice.payment_review", title: `Review: online payment on ${flag === "void" ? "void" : "draft"} invoice ${inv.number}`, body: `${amount} was paid online while the invoice was ${flag === "void" ? "void" : "a draft"}. Refund it in Stripe or ${flag === "void" ? "keep it as a credit" : "send the invoice"}.` }
+      : overpaid
+        ? { kind: "invoice.overpaid", title: `Invoice ${inv.number} overpaid by ${formatMoney(balance.abs().toString(), inv.currency)}`, body: `${label} of ${amount} was more than the balance due. Refund the difference or keep it as a credit.` }
+        : paid
+          ? { kind: "invoice.paid", title: `Invoice ${inv.number} paid in full`, body: `${label} of ${amount} cleared the balance.` }
+          : { kind: source === "online" ? "invoice.payment_online" : "invoice.payment", title: source === "online" ? `Online payment received: ${amount}` : `Payment recorded: ${amount}`, body: `${inv.number} · ${formatMoney(inv.balanceDue, inv.currency)} still due` };
     await notify({ orgId: target.orgId, ...(target.userId ? { userId: target.userId } : {}) }, to, {
-      kind: paid ? "invoice.paid" : source === "online" ? "invoice.payment_online" : "invoice.payment",
-      title: paid ? `Invoice ${inv.number} paid in full` : source === "online" ? `Online payment received: ${amount}` : `Payment recorded: ${amount}`,
-      body: paid ? `${source === "online" ? "Online payment" : "Payment"} of ${amount} cleared the balance.` : `${inv.number} · ${formatMoney(inv.balanceDue, inv.currency)} still due`,
+      kind: n.kind,
+      title: n.title,
+      body: n.body,
       link: `/app/invoices/${inv.id}`,
       entity: { type: "invoice", id: inv.id },
       dedupeKey: `invoice.payment:${payment.id}`,
@@ -700,8 +723,11 @@ export async function notifyPaymentReceived(
   }
 }
 
-/** Records a manual payment. Can't exceed the balance; a payment on a draft also marks it sent. */
-export async function recordPayment(ctx: OrgContext, invoiceId: string, input: PaymentInputT) {
+/**
+ * Records a manual payment. Can't exceed the balance; a payment on a draft also marks it sent, so it
+ * goes through the same over-contract guard as markInvoiceSent (confirm to bill beyond the contract).
+ */
+export async function recordPayment(ctx: OrgContext, invoiceId: string, input: PaymentInputT, opts: { confirmOverContract?: boolean } = {}) {
   assertCan(ctx, "payments.record");
   assertPlan(ctx);
   const d = PaymentInput.parse(input);
@@ -714,17 +740,30 @@ export async function recordPayment(ctx: OrgContext, invoiceId: string, input: P
       const p = canTransition("draft", "sent", { paid: "0", lineCount: n, total: inv.total });
       if (p) throw invalid(p);
     }
+    let overConfirm: Partial<typeof invoices.$inferInsert> = {};
+    let overBy: string | null = null;
+    if (inv.status === "draft") {
+      const check = await overCheckFor(ctx, tx, inv);
+      const confirmedEnough = inv.overContractConfirmedAt && inv.overContractAmount && dec(inv.overContractAmount).greaterThanOrEqualTo(dec(check.overBy));
+      if (check.over && !confirmedEnough && !opts.confirmOverContract) throw new OverContractError(check, inv.currency);
+      if (check.over) overBy = check.overBy;
+      if (check.over && !confirmedEnough) overConfirm = { overContractAmount: check.overBy, overContractConfirmedAt: new Date(), overContractConfirmedBy: ctx.userId };
+    }
     const problem = paymentProblem(d.amount, inv.balanceDue, (v) => formatMoney(v, inv.currency));
     if (problem) throw invalid(problem);
     const [p] = await tx
       .insert(invoicePayments)
       .values({ orgId: ctx.orgId, invoiceId: inv.id, projectId: inv.projectId, amount: money2(dec(d.amount)), method: d.method, receivedOn: d.receivedOn, reference: d.reference, note: d.note, source: "manual", createdBy: ctx.userId })
       .returning();
-    if (inv.status === "draft") inv = { ...inv, status: "sent" };
+    if (inv.status === "draft") {
+      if (Object.keys(overConfirm).length) await tx.update(invoices).set(overConfirm).where(inOrg(ctx, invoices, eq(invoices.id, inv.id)));
+      inv = { ...inv, ...overConfirm, status: "sent" };
+    }
     const u = await applyPayments(ctx, tx, inv);
-    await audit(ctx, "invoice.payment_record", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, paymentId: p.id, amount: p.amount, method: p.method, receivedOn: p.receivedOn, status: u.status, balance: u.balanceDue }, tx);
+    await audit(ctx, "invoice.payment_record", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, paymentId: p.id, amount: p.amount, method: p.method, receivedOn: p.receivedOn, status: u.status, balance: u.balanceDue, ...(overBy ? { overContract: overBy } : {}) }, tx);
     return { payment: p, invoice: u };
   });
+  await expireInvoiceCheckout(ctx.orgId, res.invoice.id);
   await notifyPaymentReceived(ctx, res.invoice, res.payment, "manual");
   await afterPaymentChange(ctx.orgId, res.payment.id);
   return res;
@@ -796,7 +835,10 @@ export interface InvoiceSummary {
   overdueCount: number;
   draftCount: number;
   paidThisMonth: string;
+  /** All sums are in this (the organization's) currency; invoices in other currencies are left out of them. */
   currency: string;
+  /** Open / overdue invoices in another currency (left out of the sums above). */
+  otherCurrencyCount: number;
 }
 
 /** Org-wide (or one project's) invoices with filters, plus totals. */
@@ -845,8 +887,14 @@ export async function listInvoices(ctx: OrgContext, opts: { projectId?: string; 
   return { rows: filtered, summary: await summarize(ctx, all, today) };
 }
 
-async function summarize(ctx: OrgContext, rows: InvoiceListRow[], today: string): Promise<InvoiceSummary> {
-  const open = rows.filter((r) => r.invoice.status === "sent" || r.invoice.status === "partially_paid");
+/** Money is only ever added up within one currency: the organization's (others are counted, not summed). */
+async function summarize(ctx: OrgContext, all: InvoiceListRow[], today: string): Promise<InvoiceSummary> {
+  const [o] = await db.select({ currency: organizations.currency }).from(organizations).where(eq(organizations.id, ctx.orgId)).limit(1);
+  const currency = o?.currency ?? "USD";
+  const isOpen = (r: InvoiceListRow) => r.invoice.status === "sent" || r.invoice.status === "partially_paid";
+  const rows = all.filter((r) => r.invoice.currency === currency);
+  const otherCurrencyCount = all.filter((r) => r.invoice.currency !== currency && isOpen(r)).length;
+  const open = rows.filter(isOpen);
   const overdue = open.filter((r) => isOverdue(r.invoice.status, r.invoice.dueDate, today));
   const sum = (xs: InvoiceListRow[]) => money2(xs.reduce((a, r) => a.plus(dec(r.invoice.balanceDue)), new D(0)));
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -857,15 +905,15 @@ async function summarize(ctx: OrgContext, rows: InvoiceListRow[], today: string)
         .from(invoicePayments)
         .where(inOrg(ctx, invoicePayments, inArray(invoicePayments.invoiceId, ids), eq(invoicePayments.status, "recorded"), sql`${invoicePayments.receivedOn} >= ${monthStart}`))
     : [{ v: "0" }];
-  const [o] = await db.select({ currency: organizations.currency }).from(organizations).where(eq(organizations.id, ctx.orgId)).limit(1);
   return {
     outstanding: sum(open),
     overdue: sum(overdue),
     openCount: open.length,
     overdueCount: overdue.length,
-    draftCount: rows.filter((r) => r.invoice.status === "draft").length,
+    draftCount: all.filter((r) => r.invoice.status === "draft").length,
     paidThisMonth: money2(dec(paid.v)),
-    currency: o?.currency ?? "USD",
+    currency,
+    otherCurrencyCount,
   };
 }
 

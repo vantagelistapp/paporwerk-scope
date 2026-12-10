@@ -51,6 +51,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </div>
+      {summary.otherCurrencyCount ? (
+        <p className="-mt-2 mb-4 text-xs text-muted" data-testid="invoice-other-currency">
+          Totals are in {summary.currency}. {summary.otherCurrencyCount} open invoice{summary.otherCurrencyCount === 1 ? " is" : "s are"} in another currency and not included.
+        </p>
+      ) : null}
 
       <form method="get" className="mb-3 flex gap-2" role="search">
         {f !== "all" ? <input type="hidden" name="filter" value={f} /> : null}

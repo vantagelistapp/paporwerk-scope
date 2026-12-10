@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, count, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/server/db";
-import { invitations, memberships, organizations, projectMembers, sessions, users } from "@/server/db/schema";
+import { calendarFeeds, invitations, memberships, organizations, projectMembers, pushDevices, scheduleEventAssignees, sessions, users } from "@/server/db/schema";
 import type { DbOrTx } from "@/server/db";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
@@ -16,6 +16,7 @@ import { planFor } from "@/lib/plans";
 import { ROLES, ROLE_RANK, isRole, type Role } from "@/lib/contracts/domain";
 import { ROLE_META } from "@/lib/contracts/domain";
 import { membersWith, notify } from "./notifications";
+import { offboardCalendarUser } from "@/server/integrations/google/sync";
 
 /**
  * Team management. Rules:
@@ -24,7 +25,9 @@ import { membersWith, notify } from "./notifications";
  *  - An organization always keeps at least one owner.
  *  - Member count never exceeds plan.members.
  *  - Existing users can be added directly; anyone else gets an invite link (see Invitations below).
- *  - Removing someone deletes their project assignments and ends their sessions in this org.
+ *  - Removing someone deletes their project and schedule assignments, ends their sessions in this
+ *    org, revokes their calendar feeds, disables their push devices and disconnects their Google
+ *    Calendar for this org (after deleting the copies synced there, via the gcal "offboard" job).
  */
 export async function listMembers(ctx: OrgContext) {
   return db
@@ -118,17 +121,42 @@ export async function removeMember(ctx: OrgContext, membershipId: string) {
   assertCanManage(ctx, "shrink");
   const m = await owned(ctx, memberships, membershipId, "Member");
   if (m.role === "owner" && ctx.role !== "owner") throw forbidden("Only an owner can remove another owner");
-  await db.transaction(async (tx) => {
+  const after = await db.transaction(async (tx) => {
     if (m.role === "owner") {
       const owners = await tx.execute(sql`select id from memberships where org_id = ${ctx.orgId} and role = 'owner' for update`);
       if (owners.rows.length <= 1) throw invalid("You can't remove the last owner of the organization.");
     }
     await tx.delete(memberships).where(and(eq(memberships.id, m.id), eq(memberships.orgId, ctx.orgId)));
     await tx.delete(projectMembers).where(and(eq(projectMembers.userId, m.userId), eq(projectMembers.orgId, ctx.orgId)));
+    // Google copies are queued for deletion (and the connection revoked) BEFORE the assignee rows go.
+    const gcal = await offboardCalendarUser(ctx.orgId, m.userId, tx);
+    const unassigned = await tx
+      .delete(scheduleEventAssignees)
+      .where(and(eq(scheduleEventAssignees.userId, m.userId), eq(scheduleEventAssignees.orgId, ctx.orgId)))
+      .returning({ id: scheduleEventAssignees.id });
+    const now = new Date();
+    const feeds = await tx
+      .update(calendarFeeds)
+      .set({ revokedAt: now })
+      .where(and(eq(calendarFeeds.userId, m.userId), eq(calendarFeeds.orgId, ctx.orgId), isNull(calendarFeeds.revokedAt)))
+      .returning({ id: calendarFeeds.id });
+    const devices = await tx
+      .update(pushDevices)
+      .set({ disabledAt: now, disabledReason: "removed", updatedAt: now })
+      .where(and(eq(pushDevices.userId, m.userId), eq(pushDevices.orgId, ctx.orgId), isNull(pushDevices.disabledAt)))
+      .returning({ id: pushDevices.id });
     // End their sessions in this organization immediately.
     await tx.delete(sessions).where(and(eq(sessions.userId, m.userId), eq(sessions.orgId, ctx.orgId)));
-    await audit(ctx, "team.remove", { type: "membership", id: m.id }, { userId: m.userId, role: m.role }, tx);
+    await audit(
+      ctx,
+      "team.remove",
+      { type: "membership", id: m.id },
+      { userId: m.userId, role: m.role, scheduleUnassigned: unassigned.length, feedsRevoked: feeds.length, pushDisabled: devices.length, calendarOffboard: gcal.queued ? { googleDeletes: gcal.deletes } : null },
+      tx,
+    );
+    return gcal.after;
   });
+  await after().catch((e) => console.error("[team] calendar offboarding failed", e));
 }
 
 export async function teamOverview(ctx: OrgContext) {

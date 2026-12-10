@@ -215,6 +215,21 @@ describe("money", () => {
     expect(r.overdue).toBe("1650.50");
     expect(Object.fromEntries(r.aging.map((x) => [x.bucket, x.amount]))).toEqual({ current: "100.00", "1_30": "500.00", "31_60": "400.00", "61_90": "500.00", "90_plus": "250.50" });
     expect(r.trend.reduce((a, t) => a + Number(t.invoiced), 0)).toBe(150);
+    expect(r.otherCurrencies).toEqual([]);
+  });
+
+  it("never adds up invoices in another currency: they're counted separately", async () => {
+    const ctx = await org();
+    const p = await project(ctx);
+    const usd = (await db.insert(invoices).values({ orgId: ctx.orgId, projectId: p.id, number: "INV-1", status: "sent", issueDate: "2026-12-01", dueDate: "2026-12-20", total: "100.00", amountPaid: "0", balanceDue: "100.00" }).returning())[0];
+    const eur = (await db.insert(invoices).values({ orgId: ctx.orgId, projectId: p.id, number: "INV-2", status: "partially_paid", currency: "EUR", issueDate: "2026-12-02", dueDate: "2026-12-20", total: "900.00", amountPaid: "400.00", balanceDue: "500.00" }).returning())[0];
+    await db.insert(invoicePayments).values([
+      { orgId: ctx.orgId, invoiceId: usd.id, projectId: p.id, amount: "10.00", method: "check", receivedOn: "2026-12-03" },
+      { orgId: ctx.orgId, invoiceId: eur.id, projectId: p.id, amount: "400.00", method: "check", receivedOn: "2026-12-03" },
+    ]);
+    const r = (await moneyReport(ctx, await reportScope(ctx, {}, NOW)))!;
+    expect(r).toMatchObject({ invoiced: "100.00", invoicedCount: 1, collected: "10.00", outstanding: "100.00", openCount: 1 });
+    expect(r.otherCurrencies).toEqual([{ currency: "EUR", count: 1 }]);
   });
 });
 

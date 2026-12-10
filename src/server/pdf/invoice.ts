@@ -245,7 +245,7 @@ export async function renderInvoicePdf(inv: InvoiceDocument, images: PdfImages, 
   if (inv.status === "void") {
     ensure(36);
     const y = doc.y;
-    const msg = `VOID${inv.voidReason ? ` — ${inv.voidReason}` : ""}. No payment is due on this invoice.`;
+    const msg = "VOID. This invoice was voided. No payment is due on this invoice.";
     font("r", 9.5);
     const h = doc.heightOfString(t(msg), { width: CW - 20 }) + 14;
     doc.rect(ML, y, CW, h).fill(C.warnSoft);

@@ -55,7 +55,8 @@ Full steps: **docs/NATIVE_APP.md**. Everything is built and OFF; nothing sends a
   - Plans: invoicing on **Solo, Pro, Business**; online payments on **Pro, Business**. Estimate status tracking (sent / accepted / declined / expired) works on every plan, since estimates were already a Free document type.
   - Invoices bill against the approved Scope of Work; if there is none, against the latest **accepted estimate**. Approved change orders are added.
   - Draft invoices count as "already invoiced" when computing the next progress/final invoice (prevents double billing while drafts exist). Void invoices don't count.
-  - Billing beyond the contract value is allowed only after an explicit "Bill anyway" (stored with who/when and audited).
+  - Billing beyond the contract value is allowed only after an explicit "Bill anyway" (stored with who/when and audited). Recording a payment on a draft (which sends it) asks the same question.
+  - Online payments (once on): refunds and disputes done in Stripe update the invoice automatically (payment removed with the reason; a partial refund keeps the net; a won dispute restores it). A client payment that lands on a draft or void invoice is **recorded and flagged for review** (not silently ignored or used to change the status) — you refund it in Stripe or send the invoice. Totals and reports add up only invoices in your company's currency.
   - **Recording** a payment: owner, admin, estimator. **Removing** a payment, connecting Stripe and the payment link: owner and admin only. Viewers read only; field techs never see estimates or invoices.
   - Default terms Net 15 (changeable in More → Payments & invoices). Due date = invoice date + terms.
   - "Send" = a secure link the contractor copies or shares from the phone's share sheet — the app sends no emails.

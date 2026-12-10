@@ -152,6 +152,11 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
           {money ? (
             <ReportSection id="money" title="Money" description="Invoices and payments" csvHref={csv("money")} testId="report-money" className="lg:col-span-2">
+              {money.otherCurrencies.length ? (
+                <p className="mb-3 rounded-xl border border-border bg-surface-2 px-3.5 py-2.5 text-sm text-muted" data-testid="money-other-currency">
+                  Amounts are in {currency}. Not included: {money.otherCurrencies.map((c) => `${plural(c.count, "invoice")} in ${c.currency}`).join(", ")}.
+                </p>
+              ) : null}
               {money.invoicedCount === 0 && money.collectedCount === 0 && money.openCount === 0 ? (
                 <SectionEmpty icon={<Receipt />} title="No invoices or payments in this period">
                   Invoice a deposit, progress or final balance from a project&apos;s Estimates &amp; invoices tab and record payments as they come in.{" "}
@@ -191,6 +196,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               <HowCalculated>
                 <p><strong className="font-medium text-text">Invoiced</strong>: totals of invoices issued in this period (drafts and void invoices left out). <strong className="font-medium text-text">Collected</strong>: payments recorded with a received date in this period (removed payments left out).</p>
                 <p><strong className="font-medium text-text">Outstanding</strong> and <strong className="font-medium text-text">overdue</strong> are today&apos;s open balances, whatever the date range. Aging counts days past the due date in your company&apos;s time zone: not due yet, 1–30, 31–60, 61–90 and over 90 days.</p>
+                <p>All amounts are in {currency}; invoices in another currency are never added in.</p>
               </HowCalculated>
             </ReportSection>
           ) : null}

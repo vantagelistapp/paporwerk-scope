@@ -165,7 +165,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ invoic
           ) : null}
           {inv.status === "void" ? (
             <p className="rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
-              Voided{inv.voidedAt ? ` ${inv.voidedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}. It no longer counts toward what the project has been billed.
+              Voided{inv.voidedAt ? ` ${inv.voidedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}. {inv.voidReason ? ` Reason (internal, not shown to the client): “${inv.voidReason}”.` : ""} It no longer counts toward what the project has been billed.
             </p>
           ) : null}
         </aside>

@@ -326,31 +326,42 @@ export interface MoneyReport {
   trend: { bucket: string; invoiced: string; collected: string }[];
   open: OpenInvoice[];
   issued: { id: string; number: string; projectName: string; issueDate: string; dueDate: string; status: string; total: string; amountPaid: string; balanceDue: string }[];
+  /** Everything above is in the organization's currency; invoices in other currencies are only counted here. */
+  otherCurrencies: { currency: string; count: number }[];
 }
 
 export async function moneyReport(ctx: OrgContext, s: ReportScope): Promise<MoneyReport | null> {
   if (!s.access.money) return null;
   const o = ctx.orgId;
   const { from, to, prevFrom, prevTo } = s.range;
-  const [issuedR, paidR, openR] = await Promise.all([
+  const cur = s.currency;
+  const [issuedR, paidR, openR, otherR] = await Promise.all([
     db.execute<{ id: string; number: string; project_name: string; issue_date: string; due_date: string; status: string; total: string; amount_paid: string; balance_due: string }>(sql`
       select i.id, i.number, p.name as project_name, i.issue_date::text as issue_date, i.due_date::text as due_date, i.status, i.total::text as total, i.amount_paid::text as amount_paid, i.balance_due::text as balance_due
       from invoices i join projects p on p.id = i.project_id and p.org_id = ${o}
-      where i.org_id = ${o} and i.status not in ('draft', 'void') and i.issue_date >= ${prevFrom} and i.issue_date <= ${to}
+      where i.org_id = ${o} and i.currency = ${cur} and i.status not in ('draft', 'void') and i.issue_date >= ${prevFrom} and i.issue_date <= ${to}
         and ${typeCond(s, sql`p.mode`)} and ${projectScopeSql(ctx, sql`p.id`)}
       order by i.issue_date desc, i.number desc`),
     db.execute<{ day: string; amount: string; n: string }>(sql`
       select ip.received_on::text as day, sum(ip.amount)::text as amount, count(*)::text as n
       from invoice_payments ip join projects p on p.id = ip.project_id and p.org_id = ${o}
+        join invoices i on i.id = ip.invoice_id and i.org_id = ${o} and i.currency = ${cur}
       where ip.org_id = ${o} and ip.status = 'recorded' and ip.received_on >= ${prevFrom} and ip.received_on <= ${to}
         and ${typeCond(s, sql`p.mode`)} and ${projectScopeSql(ctx, sql`p.id`)}
       group by ip.received_on`),
     db.execute<{ id: string; number: string; project_name: string; due_date: string; total: string; balance_due: string }>(sql`
       select i.id, i.number, p.name as project_name, i.due_date::text as due_date, i.total::text as total, i.balance_due::text as balance_due
       from invoices i join projects p on p.id = i.project_id and p.org_id = ${o}
-      where i.org_id = ${o} and i.status in ('sent', 'partially_paid')
+      where i.org_id = ${o} and i.currency = ${cur} and i.status in ('sent', 'partially_paid')
         and ${typeCond(s, sql`p.mode`)} and ${projectScopeSql(ctx, sql`p.id`)}
       order by i.due_date asc`),
+    db.execute<{ currency: string; n: string }>(sql`
+      select i.currency, count(*)::text as n
+      from invoices i join projects p on p.id = i.project_id and p.org_id = ${o}
+      where i.org_id = ${o} and i.currency <> ${cur} and i.status not in ('draft', 'void')
+        and (i.status in ('sent', 'partially_paid') or (i.issue_date >= ${from} and i.issue_date <= ${to}))
+        and ${typeCond(s, sql`p.mode`)} and ${projectScopeSql(ctx, sql`p.id`)}
+      group by i.currency order by i.currency`),
   ]);
   const inCur = (d: string) => d >= from && d <= to;
   const inPrev = (d: string) => d >= prevFrom && d <= prevTo;
@@ -392,6 +403,7 @@ export async function moneyReport(ctx: OrgContext, s: ReportScope): Promise<Mone
     trend: buckets.map((b) => ({ bucket: b, invoiced: money2(trend.get(b)!.inv), collected: money2(trend.get(b)!.col) })),
     open,
     issued: issuedCur.map((x) => ({ id: x.id, number: x.number, projectName: x.project_name, issueDate: x.issue_date, dueDate: x.due_date, status: x.status, total: money2(dec(x.total)), amountPaid: money2(dec(x.amount_paid)), balanceDue: money2(dec(x.balance_due)) })),
+    otherCurrencies: otherR.rows.map((x) => ({ currency: x.currency, count: Number(x.n) })),
   };
 }
 

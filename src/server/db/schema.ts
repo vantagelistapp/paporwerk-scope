@@ -1323,7 +1323,7 @@ export const pushDevices = pgTable(
     failureCount: integer("failure_count").notNull().default(0),
     lastError: text("last_error"),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
-    disabledReason: text("disabled_reason"), // user | signed_out | invalid_token | rotated
+    disabledReason: text("disabled_reason"), // user | signed_out | invalid_token | rotated | removed (left the team)
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

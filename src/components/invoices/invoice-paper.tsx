@@ -117,7 +117,7 @@ export function InvoicePaper({ doc, logoUrl, className }: { doc: InvoiceDocument
             <p className="text-sm whitespace-pre-line text-muted">{doc.notes}</p>
           </section>
         ) : null}
-        {doc.status === "void" ? <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm">This invoice is void{doc.voidReason ? ` — ${doc.voidReason}` : ""}. No payment is due.</p> : null}
+        {doc.status === "void" ? <p className="rounded-xl bg-warning-soft px-4 py-3 text-sm">This invoice was voided. No payment is due.</p> : null}
         {doc.org.footer ? <p className="border-t border-border pt-3 text-xs text-subtle">{doc.org.footer}</p> : null}
       </div>
     </article>

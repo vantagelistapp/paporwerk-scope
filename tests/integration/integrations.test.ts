@@ -4,7 +4,9 @@ import { and, eq, inArray, lte } from "drizzle-orm";
 import { makeTenant } from "../helpers/ctx";
 import { createMockProviders as createMockRaw } from "../e2e/mock-integrations.mjs";
 import { db } from "@/server/db";
-import { auditEvents, customers, integrationConnections, integrationSyncLog, invoicePayments, invoices, jobs, memberships, notifications, scheduleEventSync, users } from "@/server/db/schema";
+import { auditEvents, calendarFeeds, customers, integrationConnections, integrationSyncLog, invoicePayments, invoices, jobs, memberships, notifications, pushDevices, scheduleEventAssignees, scheduleEventSync, users } from "@/server/db/schema";
+import { removeMember } from "@/server/services/team";
+import { createFeed, feedCalendar } from "@/server/services/calendar-feed";
 import type { OrgContext } from "@/server/context";
 import type { Role } from "@/lib/contracts/domain";
 import { createCustomer, createProject } from "@/server/services/projects";
@@ -550,6 +552,63 @@ describe("Google Calendar", () => {
     expect(c.status).toBe("disconnected");
     expect(c.refreshTokenEnc).toBeNull();
     expect((await integrationsOverview(me)).google.state).toBe("not_connected");
+  });
+
+  const membershipOf = async (c: OrgContext) => (await db.select().from(memberships).where(and(eq(memberships.orgId, c.orgId), eq(memberships.userId, c.userId))))[0];
+
+  it("removing a teammate deletes their Google copies, revokes Google, feeds and push devices, and drops their assignments", async () => {
+    const { owner, me, event, project } = await gSetup("field_tech");
+    await completeGoogleConnect(me, { code: "test-code-g", verifier: "v".repeat(50) });
+    await drain(me.orgId);
+    const calId = ((await findConnection(me.orgId, "google_calendar", me.userId))!.settings as { calendarId: string }).calendarId;
+    expect(mock.liveEvents(calId)).toHaveLength(1);
+    const feed = await createFeed(me, "mine");
+    const token = feed.url.split("/").pop()!.replace(/\.ics$/, "");
+    await db.insert(pushDevices).values({ orgId: me.orgId, userId: me.userId, platform: "android", token: `tok-${randomUUID()}` });
+
+    await removeMember(owner, (await membershipOf(me)).id);
+    expect(await db.select().from(scheduleEventAssignees).where(eq(scheduleEventAssignees.eventId, event.id))).toHaveLength(0);
+    expect(await db.select().from(scheduleEventSync).where(eq(scheduleEventSync.userId, me.userId))).toHaveLength(0);
+    expect((await db.select().from(calendarFeeds).where(eq(calendarFeeds.userId, me.userId)))[0].revokedAt).not.toBeNull();
+    expect((await db.select().from(pushDevices).where(eq(pushDevices.userId, me.userId)))[0]).toMatchObject({ disabledReason: "removed" });
+
+    // Editing the event afterwards works (no stale assignee → no "Team member not found").
+    await updateEvent(owner, event.id, { type: "site_visit", projectId: project.id, title: "Client gate code 4411", date: "2031-03-15", startTime: "10:00", assigneeIds: [] });
+    await drain(me.orgId);
+    expect(mock.liveEvents(calId)).toHaveLength(0); // copy deleted in Google, nothing re-pushed
+    expect(mock.state.calls.filter((c: { method: string; path: string }) => c.method === "PUT" || (c.method === "POST" && c.path.endsWith("/events"))).length).toBe(1); // only the original backfill insert
+    expect(mock.state.google.revoked).toHaveLength(1);
+    const c = (await findConnection(me.orgId, "google_calendar", me.userId))!;
+    expect(c.status).toBe("disconnected");
+    expect(c.refreshTokenEnc).toBeNull();
+
+    // Re-invited: the old feed URL stays dead.
+    await db.insert(memberships).values({ orgId: me.orgId, userId: me.userId, role: "field_tech" });
+    expect(await feedCalendar(token)).toBeNull();
+  });
+
+  it("with sync switched off, removal clears the stored Google tokens right away", async () => {
+    const { owner, me } = await gSetup("member");
+    await completeGoogleConnect(me, { code: "test-code-g", verifier: "v".repeat(50) });
+    process.env.GOOGLE_CALENDAR_ENABLED = "false";
+    try {
+      await removeMember(owner, (await membershipOf(me)).id);
+    } finally {
+      process.env.GOOGLE_CALENDAR_ENABLED = "true";
+    }
+    const c = (await findConnection(me.orgId, "google_calendar", me.userId))!;
+    expect(c).toMatchObject({ status: "disconnected", refreshTokenEnc: null });
+  });
+
+  it("event sync never pushes to a connection whose owner is no longer a member", async () => {
+    const { owner, me, event } = await gSetup("member");
+    await completeGoogleConnect(me, { code: "test-code-g", verifier: "v".repeat(50) });
+    await drain(me.orgId);
+    const calls = mock.state.calls.length;
+    await db.delete(memberships).where(and(eq(memberships.orgId, owner.orgId), eq(memberships.userId, me.userId))); // stale assignee row left behind
+    await db.update(scheduleEventSync).set({ syncedSequence: -1 }).where(eq(scheduleEventSync.userId, me.userId));
+    await runGcalJob({ kind: "event", orgId: owner.orgId, eventId: event.id });
+    expect(mock.state.calls.length).toBe(calls);
   });
 
   it("is off without GOOGLE_CALENDAR_ENABLED", async () => {

@@ -26,7 +26,12 @@ import { notify, preferencesFor, registerNotificationChannel, type NotificationR
  * (src/server/push/config.ts); nothing is queued for an unconfigured platform.
  *
  * Devices belong to the (org, user) that registered them. A token is globally unique: when another
- * person signs in on the same phone and registers, the row moves to them.
+ * person signs in on the same phone and registers, the row moves to them. That is deliberate — the
+ * token identifies the physical device, and the app registers on every launch for whoever is signed
+ * in. One row per token means pushes for a device only ever go to its CURRENT owner: the previous
+ * person's notifications stop reaching that phone the moment it moves, and the device shows only
+ * the pushes of whoever registered it last (the person signed in on it now).
+ * Removing someone from a team disables their devices for that org ("removed").
  */
 
 /* ─────────── Configuration ─────────── */
