@@ -16,10 +16,20 @@
     "db:seed": "tsx scripts/seed.ts",
     "worker": "tsx --require ./scripts/worker-preload.cjs scripts/worker.ts",
     "e2e": "tests/e2e/run.sh",
-    "reminders": "tsx --require ./scripts/worker-preload.cjs scripts/sweep-reminders.ts"
+    "reminders": "tsx --require ./scripts/worker-preload.cjs scripts/sweep-reminders.ts",
+    "push:vapid": "tsx scripts/generate-vapid-keys.ts",
+    "native:assets": "node scripts/native-assets.mjs",
+    "native:sync": "node scripts/native-sync.mjs",
+    "native:open:ios": "npx cap open ios",
+    "native:open:android": "npx cap open android"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/push-notifications": "^9.0.2",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "decimal.js": "^10.6.0",
@@ -43,6 +53,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.7",

@@ -4,6 +4,7 @@ import { enforceBillingGrace } from "@/server/billing";
 // Job handlers register themselves on import (keep this list in sync with job types).
 import "@/server/services/ai-drafting";
 import "@/server/services/notifications";
+import "@/server/services/push";
 import { sweepDueReminders } from "@/server/services/schedule";
 
 const GRACE_SWEEP_MS = 15 * 60_000;

@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import { Share, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui";
+import { isNativeShell } from "@/lib/native";
 
 type BIPEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 const DISMISS_KEY = "scope-install-hint-dismissed";
 
-/** Suggests installing the app to the home screen. Hidden when already installed or dismissed. */
+/** Suggests installing the app to the home screen. Hidden when already installed, inside the native app, or dismissed. */
 export function InstallHint() {
   const [evt, setEvt] = useState<BIPEvent | null>(null);
   const [ios, setIos] = useState(false);
@@ -14,7 +15,8 @@ export function InstallHint() {
 
   useEffect(() => {
     const standalone = matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
-    if (standalone || localStorage.getItem(DISMISS_KEY)) return;
+    // Already an app: installed PWA or the iOS / Android store app.
+    if (standalone || isNativeShell() || localStorage.getItem(DISMISS_KEY)) return;
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
     const onPrompt = (e: Event) => { e.preventDefault(); setEvt(e as BIPEvent); setHidden(false); };
     window.addEventListener("beforeinstallprompt", onPrompt);

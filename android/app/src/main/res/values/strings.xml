@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Paporwerk Scope</string>
+    <string name="title_activity_main">Scope</string>
+    <string name="package_name">com.paporwerk.scope</string>
+    <string name="custom_url_scheme">com.paporwerk.scope</string>
+</resources>

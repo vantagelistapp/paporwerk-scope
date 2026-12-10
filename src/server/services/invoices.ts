@@ -49,6 +49,7 @@ import { listChangeOrders } from "./change-orders";
 import { computeProjectPricing } from "./estimates";
 import { acceptedEstimate, pricingOf } from "./estimate-flow";
 import { addressLines } from "./documents";
+import { membersWith, notify } from "./notifications";
 
 /**
  * Invoices: created from the project's contract (approved / signed Scope of Work, or an accepted
@@ -664,13 +665,43 @@ export async function applyPayments(ctx: Pick<OrgContext, "orgId">, tx: DbOrTx, 
   return u;
 }
 
+/**
+ * Tells the office a payment arrived: the invoice's creator plus owners/admins (people who can see
+ * money only), minus the person who recorded it. "Paid in full" when the balance reaches zero.
+ * Never throws (the payment is already committed).
+ */
+export async function notifyPaymentReceived(
+  target: { orgId: string; userId?: string | null },
+  inv: Pick<InvoiceRow, "id" | "number" | "currency" | "createdBy" | "status" | "balanceDue">,
+  payment: { id: string; amount: string },
+  source: "manual" | "online",
+) {
+  try {
+    const money = new Set(await membersWith(target.orgId, "invoices.view"));
+    const admins = await membersWith(target.orgId, "payments.manage");
+    const to = [...new Set([...(inv.createdBy ? [inv.createdBy] : []), ...admins])].filter((u) => money.has(u) && u !== target.userId);
+    const amount = formatMoney(payment.amount, inv.currency);
+    const paid = inv.status === "paid";
+    await notify({ orgId: target.orgId, ...(target.userId ? { userId: target.userId } : {}) }, to, {
+      kind: paid ? "invoice.paid" : source === "online" ? "invoice.payment_online" : "invoice.payment",
+      title: paid ? `Invoice ${inv.number} paid in full` : source === "online" ? `Online payment received: ${amount}` : `Payment recorded: ${amount}`,
+      body: paid ? `${source === "online" ? "Online payment" : "Payment"} of ${amount} cleared the balance.` : `${inv.number} · ${formatMoney(inv.balanceDue, inv.currency)} still due`,
+      link: `/app/invoices/${inv.id}`,
+      entity: { type: "invoice", id: inv.id },
+      dedupeKey: `invoice.payment:${payment.id}`,
+    });
+  } catch (e) {
+    console.error("[invoices] payment notification failed", e);
+  }
+}
+
 /** Records a manual payment. Can't exceed the balance; a payment on a draft also marks it sent. */
 export async function recordPayment(ctx: OrgContext, invoiceId: string, input: PaymentInputT) {
   assertCan(ctx, "payments.record");
   assertPlan(ctx);
   const d = PaymentInput.parse(input);
   if (d.receivedOn > todayIso(new Date(Date.now() + 864e5))) throw invalid("The payment date can't be in the future.");
-  return db.transaction(async (tx) => {
+  const res = await db.transaction(async (tx) => {
     let inv = await lockInvoice(ctx, tx, invoiceId);
     if (inv.status === "void") throw invalid("This invoice is void.");
     if (inv.status === "draft") {
@@ -689,6 +720,8 @@ export async function recordPayment(ctx: OrgContext, invoiceId: string, input: P
     await audit(ctx, "invoice.payment_record", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, paymentId: p.id, amount: p.amount, method: p.method, receivedOn: p.receivedOn, status: u.status, balance: u.balanceDue }, tx);
     return { payment: p, invoice: u };
   });
+  await notifyPaymentReceived(ctx, res.invoice, res.payment, "manual");
+  return res;
 }
 
 /** Removes (soft-deletes) a recorded payment; kept with who/why for the audit trail. */

@@ -228,6 +228,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Checkout Session can only ever create one payment (unique stripe_checkout_session_id).
  */
 export async function processPaymentEvent(event: StripeEvent & { account?: string }): Promise<PaymentEventResult> {
+  let paid: { orgId: string; inv: InvoiceRow; payment: { id: string; amount: string } } | null = null;
+  const result = await applyPaymentEvent(event, (p) => void (paid = p));
+  if (paid) {
+    const { orgId, inv, payment } = paid as { orgId: string; inv: InvoiceRow; payment: { id: string; amount: string } };
+    const { notifyPaymentReceived } = await import("@/server/services/invoices");
+    await notifyPaymentReceived({ orgId }, inv, payment, "online");
+  }
+  return result;
+}
+
+type InvoiceRow = typeof invoices.$inferSelect;
+
+async function applyPaymentEvent(event: StripeEvent & { account?: string }, onPaid: (p: { orgId: string; inv: InvoiceRow; payment: { id: string; amount: string } }) => void): Promise<PaymentEventResult> {
   const obj = event.data.object;
   const account = typeof event.account === "string" ? event.account : null;
   return db.transaction(async (tx) => {
@@ -285,6 +298,7 @@ export async function processPaymentEvent(event: StripeEvent & { account?: strin
     await audit(sys(inv.orgId), "invoice.payment_online", { type: "invoice", id: inv.id }, {
       projectId: inv.projectId, number: inv.number, paymentId: p.id, amount, sessionId, eventId: event.id, status: u.status, ...(overpaid ? { overpaidBy: money2(dec(u.balanceDue).abs()), needsManualReview: true } : {}),
     }, tx);
+    onPaid({ orgId: inv.orgId, inv: u, payment: { id: p.id, amount: p.amount } });
     return done("applied", inv.orgId, inv.id);
   });
 }

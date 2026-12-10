@@ -82,6 +82,35 @@ const schema = z.object({
   APPLE_PRIVATE_KEY: optionalSecret,
   /** Only if Apple's portal asks to verify the domain: contents of apple-developer-domain-association.txt. */
   APPLE_DOMAIN_ASSOCIATION: optionalSecret,
+  /**
+   * Push notifications (src/server/push/config.ts parses and validates these; each platform is OFF
+   * unless PUSH_ENABLED=true AND its credentials are set). Steps: docs/NATIVE_APP.md.
+   */
+  PUSH_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  /** Android: Firebase service-account key JSON (raw or base64). */
+  FCM_SERVICE_ACCOUNT_JSON: optionalSecret,
+  /** iOS: APNs token auth (.p8 key). APNS_PRODUCTION=true for TestFlight / App Store builds. */
+  APNS_KEY_ID: optionalSecret,
+  APNS_TEAM_ID: optionalSecret,
+  APNS_PRIVATE_KEY: optionalSecret,
+  APNS_BUNDLE_ID: z.string().trim().default("com.paporwerk.scope"),
+  APNS_PRODUCTION: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  /** Browser Web Push (VAPID). `npm run push:vapid` generates a pair. */
+  VAPID_PUBLIC_KEY: optionalSecret,
+  VAPID_PRIVATE_KEY: optionalSecret,
+  VAPID_SUBJECT: optionalSecret,
+  /** App links (src/server/native/app-links.ts). Each file is served only when its values are set. */
+  APP_LINKS_ANDROID_PACKAGE: optionalSecret,
+  APP_LINKS_ANDROID_SHA256: optionalSecret,
+  APP_LINKS_IOS_APP_IDS: optionalSecret,
+  /** Build-time only (capacitor.config.ts): the URL the native shell loads; defaults to APP_URL. */
+  CAP_SERVER_URL: optionalSecret,
   REGISTRATION_OPEN: z
     .string()
     .optional()

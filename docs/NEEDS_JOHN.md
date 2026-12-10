@@ -1,5 +1,27 @@
 # What needs John (six-feature build, Dec 2026)
 
+## Native app (App Store + Google Play) + push notifications
+Full steps: **docs/NATIVE_APP.md**. Everything is built and OFF; nothing sends a push until you add keys.
+- **Accounts to buy**: Apple Developer Program **$99/year** (enroll as an organization; needs a free D-U-N-S number), Google Play Console **$25 one-time** (organization account avoids the "12 testers × 14 days" closed-test rule for new personal accounts). Firebase is free.
+- **Free, do now**: browser / home-screen push. Run `npm run push:vapid`, put `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT=mailto:…` and `PUSH_ENABLED=true` on Railway. Then More → Notification settings → Enable push → Send test notification.
+- **Keys to create**: Firebase project + Android app `com.paporwerk.scope` → `google-services.json` into `android/app/`, service-account key → `FCM_SERVICE_ACCOUNT_JSON`. Apple APNs Auth Key (.p8) → `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY` (`APNS_PRODUCTION=true` for TestFlight/App Store builds). After the first store builds: `APP_LINKS_ANDROID_PACKAGE`, `APP_LINKS_ANDROID_SHA256`, `APP_LINKS_IOS_APP_IDS` (turns on universal / app links).
+- **Builds you need to do**: iOS on a Mac with Xcode (`CAP_SERVER_URL=https://<your domain> npm run native:sync && npm run native:open:ios` → Archive → upload); Android in Android Studio (`npm run native:open:android` → Generate Signed App Bundle). **Neither project has been compiled yet**: this environment could not download the Android SDK (network policy) and has no Xcode. Both are stock Capacitor 9 projects with small edits, but expect to fix trivia on first build.
+- **Run the worker** (`npm run worker`) for timely push retries (pushes still go out right after the triggering request without it).
+- **Before App Store submission (Apple will reject without these)**:
+  - **In-app account deletion** (guideline 5.1.1(v)) is not built — today deletion is "ask support". Needs a product decision (delete user only vs. whole company when the owner leaves) and a small feature.
+  - **No subscription purchase links inside the iOS app** (guideline 3.1.1): the Plan page should say "manage your plan on the website" when opened in the iOS app, unless you go through Apple's external-link entitlement. Not changed yet.
+  - A **demo account with sample projects** for App Review and Play review.
+  - Privacy labels / Data safety answers: copy from docs/NATIVE_APP.md §7. Privacy policy URL `/privacy` must mention push tokens (one line to add to the policy text — legal wording is yours).
+- **Real-device checks**: camera + voice notes inside the app (iOS and Android), push on a real iPhone (sandbox then TestFlight) and Android phone, offline cold start (airplane mode → open app → "Open offline capture"), universal links, Android back button, status bar in light and dark theme.
+- Decisions made on your behalf (say "fine" or change):
+  - **App id `com.paporwerk.scope`**, store name **"Paporwerk Scope"**, home-screen label **"Scope"** (the full name gets truncated under the icon).
+  - The app is a **native shell around the hosted web app** (Capacitor `server.url`), not a bundled copy: Scope is server-rendered and can't run from static files, and every web deploy reaches the app without a store release. Default URL is the current Railway deploy; set `CAP_SERVER_URL` to your real domain before the first store build (it's baked into the build, and changing it later needs an app update).
+  - **Google sign-in is hidden inside the app** (Google blocks sign-in in embedded web views). Email/password and Sign in with Apple (once configured) are shown.
+  - What pushes, and to whom: schedule (crew on the event), client signed/declined (sender + owners/admins), payment recorded / paid in full / online payment (invoice creator + owners/admins; never field techs), new team member (inviter + owners/admins). The person who did it is never notified. Everyone can switch each category off per channel (in app / push).
+  - Push is **opt-in per device** ("Enable push on this device"); the app never asks for notification permission at launch. Signing out turns push off for that device.
+  - Devices belong to the company you were in when you enabled push; if you switch company, enable it again there.
+  - iPad support kept on (the app works on iPad; App Store then wants iPad screenshots). Say if you'd rather ship iPhone-only.
+
 ## Photo markup
 - **Nothing to buy or switch on.** Markup is rendered on the server with sharp; the Geist font ships in `node_modules/geist` and is wired to the renderer automatically, so labels also render on the slim Docker image (which has no system fonts).
 - Real-device checks: pinch-zoom / two-finger pan and drawing on a real iPhone and Android phone (tests simulate touch pointers); Apple Pencil on iPad.

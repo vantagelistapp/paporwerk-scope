@@ -41,3 +41,10 @@ yarn-error.log*
 next-env.d.ts
 .data/
 !.env.example
+
+# native app (Capacitor): generated / secret files
+/native/www/
+/android/keystore.properties
+*.jks
+*.keystore
+/android/app/release/

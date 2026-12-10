@@ -1279,6 +1279,64 @@ export const notifications = pgTable(
   ],
 );
 
+/**
+ * Push devices (src/server/services/push.ts): one row per device token / Web Push subscription,
+ * owned by the (org, user) that was signed in when it registered. `token` is the FCM registration
+ * token (android), the APNs device token in hex (ios) or the Web Push endpoint URL (web; its
+ * p256dh/auth keys in `webKeys`). A token is globally unique: registering it again (another user
+ * signs in on the same phone) moves it to the new owner. `disabledAt` is set when the user turns
+ * push off on that device, signs out, or the provider reports the token invalid (never re-used
+ * until the device registers again).
+ */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(), // ios | android | web
+    token: text("token").notNull(),
+    webKeys: jsonb("web_keys").$type<{ p256dh: string; auth: string } | null>(),
+    /** Native app version (e.g. "1.0.0 (12)") or null for the browser. */
+    appVersion: text("app_version"),
+    /** Short human label: "iPhone", "Android", "Chrome on Mac"… */
+    label: text("label"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    failureCount: integer("failure_count").notNull().default(0),
+    lastError: text("last_error"),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    disabledReason: text("disabled_reason"), // user | signed_out | invalid_token | rotated
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("push_devices_token_uq").on(t.platform, t.token),
+    index("push_devices_user_idx").on(t.orgId, t.userId).where(sql`disabled_at is null`),
+  ],
+);
+
+/**
+ * Per-person notification preferences in one org: `prefs` maps a category
+ * (src/lib/notifications/categories.ts) to { inApp, push }. Missing categories use the defaults.
+ */
+export const notificationPreferences = pgTable(
+  "notification_preferences",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    prefs: jsonb("prefs").$type<Record<string, { inApp?: boolean; push?: boolean }>>().notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("notification_preferences_uq").on(t.orgId, t.userId)],
+);
+
 /* ───────────────────────────── Platform ───────────────────────────── */
 
 export const auditEvents = pgTable(

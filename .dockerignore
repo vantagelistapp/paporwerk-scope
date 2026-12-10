@@ -6,3 +6,6 @@ tests
 docs
 *.log
 .env*
+android
+ios
+native/assets

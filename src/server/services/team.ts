@@ -14,6 +14,8 @@ import { env } from "@/server/env";
 import { inOrg, owned } from "@/server/tenancy";
 import { planFor } from "@/lib/plans";
 import { ROLES, ROLE_RANK, isRole, type Role } from "@/lib/contracts/domain";
+import { ROLE_META } from "@/lib/contracts/domain";
+import { membersWith, notify } from "./notifications";
 
 /**
  * Team management. Rules:
@@ -295,12 +297,32 @@ async function consumeInvite(tx: DbOrTx, token: string, userId: string, ip: stri
     { invitationId: inv.id, role, invitedEmail: inv.email, ...(emailMismatch ? { emailMismatch: true, accountEmail: acct.email } : {}) },
     tx,
   );
-  return { orgId: inv.orgId, role, membershipId: m.id };
+  return { orgId: inv.orgId, role, membershipId: m.id, invitedBy: inv.invitedBy };
+}
+
+/** "<name> joined the team": the person who invited them + owners/admins. Never throws. */
+async function notifyInviteAccepted(r: { orgId: string; role: Role; invitedBy: string | null; membershipId: string }, userId: string) {
+  try {
+    const [u] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+    const admins = await membersWith(r.orgId, "team.manage");
+    await notify({ orgId: r.orgId, userId }, [...new Set([...(r.invitedBy ? [r.invitedBy] : []), ...admins])], {
+      kind: "team.joined",
+      title: `${u?.name || u?.email || "Someone"} joined the team`,
+      body: `Accepted your invitation as ${ROLE_META[r.role]?.label ?? r.role}.`,
+      link: "/app/more/team",
+      entity: { type: "user", id: userId },
+      dedupeKey: `team.joined:${r.membershipId}`,
+    }, { skipActor: true });
+  } catch (e) {
+    console.error("[team] join notification failed", e);
+  }
 }
 
 /** A signed-in user (any account, incl. Apple/Google) accepts an invite. */
 export async function acceptInvitation(token: string, userId: string, ip: string | null = null, opts: { confirmEmailMismatch?: boolean } = {}) {
-  return db.transaction((tx) => consumeInvite(tx, token, userId, ip, opts));
+  const r = await db.transaction((tx) => consumeInvite(tx, token, userId, ip, opts));
+  await notifyInviteAccepted(r, userId);
+  return r;
 }
 
 /**
@@ -315,7 +337,7 @@ export async function createUserFromInvitation(
   ip: string | null,
   afterCreate?: (tx: DbOrTx, userId: string) => Promise<void>,
 ) {
-  return db.transaction(async (tx) => {
+  const res = await db.transaction(async (tx) => {
     const email = d.email.trim().toLowerCase();
     const [existing] = await tx.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
     if (existing) throw new AppError("conflict", "An account with this email already exists. Sign in to accept the invitation.");
@@ -324,8 +346,10 @@ export async function createUserFromInvitation(
     const r = await consumeInvite(tx, token, u.id, ip, { confirmEmailMismatch: true });
     if (afterCreate) await afterCreate(tx, u.id);
     await audit({ orgId: r.orgId, userId: u.id, ip }, "account.register", { type: "user", id: u.id }, { via: d.via }, tx);
-    return { userId: u.id, orgId: r.orgId, role: r.role };
+    return { userId: u.id, orgId: r.orgId, role: r.role, invitedBy: r.invitedBy, membershipId: r.membershipId };
   });
+  await notifyInviteAccepted(res, res.userId);
+  return { userId: res.userId, orgId: res.orgId, role: res.role };
 }
 
 export const InviteSignupInput = z.object({

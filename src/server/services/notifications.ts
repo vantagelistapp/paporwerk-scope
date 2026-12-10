@@ -2,18 +2,24 @@ import "server-only";
 import { and, count, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbOrTx } from "@/server/db";
-import { memberships, notifications } from "@/server/db/schema";
+import { memberships, notificationPreferences, notifications } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { enqueue, registerJob } from "@/server/jobs";
+import { enqueue, kickJobs, registerJob } from "@/server/jobs";
+import { channelsFor, normalizePrefs, type NotificationPrefs } from "@/lib/notifications/categories";
+import { roleCan, type Permission } from "@/lib/permissions";
 
 /**
  * Notifications foundation.
  *
  * `notify(target, userIds, payload)` stores one in-app notification per recipient (the row IS the
  * in-app delivery: the bell, the inbox at /app/notifications) and then hands the new rows to every
- * registered external channel (push, email… — none ship yet; the native app's push registers one
- * with `registerNotificationChannel`). External delivery runs through the Postgres job queue
- * ("notifications.deliver"), so it retries and never runs inside the caller's transaction.
+ * registered external channel (push: src/server/services/push.ts, loaded lazily on first use).
+ * External delivery runs through the Postgres job queue ("notifications.deliver"), so it retries and
+ * never runs inside the caller's transaction (the job is enqueued in the same transaction).
+ *
+ * Preferences (src/lib/notifications/categories.ts): per person and category, "in app" and "push".
+ * Both off → nothing is stored for that person. In-app off, push on → the row is stored already
+ * read (no badge; the push channel still delivers it). Channels re-check their own flag.
  *
  * Idempotency: a payload may carry a `dedupeKey`; (user, dedupeKey) is unique, so the same
  * reminder can never be stored — or delivered — twice. Recipients are filtered to current members
@@ -36,6 +42,8 @@ export interface NotificationPayload {
 export interface NotificationChannel {
   /** e.g. "push". */
   id: string;
+  /** False while the channel can't send (e.g. push without credentials): nothing is queued for it. */
+  enabled?: () => boolean;
   /** Deliver already-stored notifications. Throw to retry (job queue backoff). */
   deliver(rows: NotificationRow[]): Promise<void>;
 }
@@ -49,6 +57,33 @@ export function unregisterNotificationChannel(id: string) {
   channels.delete(id);
 }
 export const notificationChannels = () => ["in_app", ...channels.keys()];
+const enabledChannels = () => [...channels.values()].filter((c) => c.enabled?.() ?? true);
+
+let builtins: Promise<unknown> | null = null;
+/** Built-in channels register themselves when their module loads (dynamic: avoids an import cycle). */
+export const loadBuiltinChannels = () => (builtins ??= import("@/server/services/push").catch((e) => {
+  builtins = null;
+  console.error("[notifications] push channel failed to load", e);
+}));
+
+/** Stored preferences of several people in one org (defaults when none are saved). */
+export async function preferencesFor(orgId: string, userIds: readonly string[], tx: DbOrTx = db): Promise<Map<string, NotificationPrefs>> {
+  const out = new Map<string, NotificationPrefs>();
+  if (!userIds.length) return out;
+  const rows = await tx
+    .select({ userId: notificationPreferences.userId, prefs: notificationPreferences.prefs })
+    .from(notificationPreferences)
+    .where(and(eq(notificationPreferences.orgId, orgId), inArray(notificationPreferences.userId, [...userIds])));
+  for (const r of rows) out.set(r.userId, normalizePrefs(r.prefs));
+  for (const u of userIds) if (!out.has(u)) out.set(u, normalizePrefs({}));
+  return out;
+}
+
+/** Members of an org whose role holds `p` (recipient lists for office events such as payments). */
+export async function membersWith(orgId: string, p: Permission, tx: DbOrTx = db): Promise<string[]> {
+  const rows = await tx.select({ userId: memberships.userId, role: memberships.role }).from(memberships).where(eq(memberships.orgId, orgId));
+  return rows.filter((r) => roleCan(r.role, p)).map((r) => r.userId);
+}
 
 const DELIVER_JOB = "notifications.deliver";
 
@@ -71,6 +106,11 @@ export async function notify(
   if (!ids.length) return [];
   const members = await tx.select({ userId: memberships.userId }).from(memberships).where(and(eq(memberships.orgId, target.orgId), inArray(memberships.userId, ids)));
   if (!members.length) return [];
+  const prefs = await preferencesFor(target.orgId, members.map((m) => m.userId), tx);
+  const wanted = members
+    .map((m) => ({ userId: m.userId, ch: channelsFor(prefs.get(m.userId)!, payload.kind) }))
+    .filter((m) => m.ch.inApp || m.ch.push);
+  if (!wanted.length) return [];
   const p = {
     kind: payload.kind.slice(0, 80),
     title: payload.title.slice(0, 200),
@@ -83,18 +123,24 @@ export async function notify(
   };
   const rows = await tx
     .insert(notifications)
-    .values(members.map((m) => ({ orgId: target.orgId, userId: m.userId, ...p })))
+    .values(wanted.map((m) => ({ orgId: target.orgId, userId: m.userId, ...p, readAt: m.ch.inApp ? null : new Date() })))
     .onConflictDoNothing()
     .returning();
-  if (rows.length && channels.size) await enqueue(DELIVER_JOB, { ids: rows.map((r) => r.id) }, target.orgId);
+  await loadBuiltinChannels();
+  if (rows.length && enabledChannels().length) {
+    await enqueue(DELIVER_JOB, { ids: rows.map((r) => r.id) }, target.orgId, undefined, { tx: opts.tx, maxAttempts: 5 });
+    kickJobs();
+  }
   return rows;
 }
 
 /** Job: hand stored notifications to every external channel. */
 export async function deliverToChannels(ids: string[]) {
-  if (!channels.size || !ids.length) return;
+  await loadBuiltinChannels();
+  const active = enabledChannels();
+  if (!active.length || !ids.length) return;
   const rows = await db.select().from(notifications).where(inArray(notifications.id, ids.slice(0, 500)));
-  for (const c of channels.values()) await c.deliver(rows);
+  for (const c of active) await c.deliver(rows);
 }
 registerJob(DELIVER_JOB, async (payload) => deliverToChannels(Array.isArray(payload.ids) ? payload.ids.map(String) : []));
 

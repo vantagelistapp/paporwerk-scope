@@ -8,6 +8,8 @@
  *   per-user data for the shell lives in IndexedDB (written by the app, cleared on logout).
  * - Background Sync (Chromium): flushes the IndexedDB upload queue when connectivity returns. iOS
  *   Safari has no Background Sync; the page's online/visibility/interval flush is the baseline.
+ * - Web Push: shows notifications sent by the server (src/server/push/providers.ts) and opens their
+ *   in-app link on click (focusing an open tab when there is one).
  */
 const VERSION = "scope-v4";
 const STATIC_CACHE = `${VERSION}-static`;
@@ -268,3 +270,75 @@ async function flushFromWorker() {
   // Throwing makes the browser retry the sync later.
   if (networkFailure) throw new Error("offline");
 }
+
+/* ─────────── Web Push ─────────── */
+
+/** Only same-origin in-app paths are opened from a notification. */
+function safeLink(link) {
+  try {
+    const u = new URL(link || "/app/notifications", self.location.origin);
+    if (u.origin !== self.location.origin || !/^\/app(\/|$|\?)/.test(u.pathname)) return "/app/notifications";
+    return u.pathname + u.search;
+  } catch {
+    return "/app/notifications";
+  }
+}
+
+self.addEventListener("push", (event) => {
+  let d = {};
+  try {
+    d = event.data ? event.data.json() : {};
+  } catch {
+    d = { title: event.data ? event.data.text() : "" };
+  }
+  const title = (d && d.title) || "PAPORWERK Scope";
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(String(title).slice(0, 200), {
+        body: d && d.body ? String(d.body).slice(0, 500) : undefined,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
+        tag: (d && d.tag) || undefined,
+        data: { link: safeLink(d && d.link) },
+      });
+      // Let open tabs refresh their unread badge.
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      wins.forEach((c) => c.postMessage({ type: "PUSH_RECEIVED" }));
+    })(),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const link = safeLink(event.notification.data && event.notification.data.link);
+  event.waitUntil(
+    (async () => {
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const same = wins.find((c) => new URL(c.url).origin === self.location.origin);
+      if (same) {
+        await same.focus().catch(() => undefined);
+        if ("navigate" in same) return same.navigate(link).catch(() => self.clients.openWindow(link));
+      }
+      return self.clients.openWindow(link);
+    })(),
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  // The browser rotated the subscription: re-subscribe with the same key and re-register it.
+  const old = event.oldSubscription;
+  const key = old && old.options && old.options.applicationServerKey;
+  if (!key) return;
+  event.waitUntil(
+    (async () => {
+      const sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      const j = sub.toJSON();
+      await fetch("/api/push/devices", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ platform: "web", token: j.endpoint, keys: j.keys, previousToken: old.endpoint }),
+      }).catch(() => undefined);
+    })(),
+  );
+});

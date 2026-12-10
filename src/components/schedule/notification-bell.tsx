@@ -22,10 +22,16 @@ export function useUnreadCount(initial = 0) {
     const t = setInterval(load, 60_000);
     const onFocus = () => document.visibilityState === "visible" && load();
     document.addEventListener("visibilitychange", onFocus);
+    // Fired by the service worker (web push) and the native shell when a push arrives.
+    window.addEventListener("scope:notifications-changed", load);
+    const onSw = (e: MessageEvent) => e.data?.type === "PUSH_RECEIVED" && load();
+    navigator.serviceWorker?.addEventListener("message", onSw);
     return () => {
       alive = false;
       clearInterval(t);
       document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("scope:notifications-changed", load);
+      navigator.serviceWorker?.removeEventListener("message", onSw);
     };
   }, [path]);
   return n;

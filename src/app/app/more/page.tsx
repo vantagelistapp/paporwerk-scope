@@ -1,4 +1,4 @@
-import { Bell, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
+import { Bell, BellDot, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
 import { termsLabel } from "@/lib/invoicing/terms";
 import type { LucideIcon } from "lucide-react";
 import { requireSession } from "@/server/auth/session";
@@ -52,6 +52,7 @@ export default async function MorePage() {
       title: "You",
       items: [
         { href: "/app/more/account", label: "Account", meta: s.user.email, icon: UserCircle },
+        { href: "/app/more/notifications", label: "Notification settings", meta: "Push & alerts", icon: BellDot },
         { href: "/support", label: "Help & support", icon: CircleHelp },
         { href: "/limitations", label: "Limitations", icon: ShieldAlert },
       ],

@@ -7,14 +7,14 @@ import { LinkButton } from "@/components/ui";
 import { getSession } from "@/server/auth/session";
 import { WelcomeSlides } from "./slides";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
-import { configuredProviders } from "@/server/auth/oauth/providers";
+import { signInProviders } from "@/server/native/request";
 
 export const metadata: Metadata = { title: "Welcome", robots: { index: false } };
 
 /** App entry for the installed PWA (manifest start_url) and first-time visitors on mobile. */
 export default async function WelcomePage() {
   if (await getSession()) redirect("/app");
-  const providers = configuredProviders();
+  const providers = await signInProviders();
   return (
     <div className="relative flex min-h-dvh flex-1 flex-col overflow-hidden px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(2.75rem,env(safe-area-inset-top))] sm:my-8 sm:min-h-[860px] sm:rounded-3xl sm:border sm:border-border">
       {/* Full-bleed site photo, fading into the slate background (mockup screen 1). */}

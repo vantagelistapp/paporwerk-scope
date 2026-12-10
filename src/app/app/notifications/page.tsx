@@ -1,5 +1,6 @@
 import { after } from "next/server";
-import { Bell, BellRing, CalendarCheck2, CalendarClock, CalendarX2, UserMinus } from "lucide-react";
+import Link from "next/link";
+import { Bell, BellRing, CalendarCheck2, CalendarClock, CalendarX2, CircleDollarSign, FileSignature, FileX2, Settings2, UserMinus, UserPlus } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
@@ -18,6 +19,15 @@ const KIND_ICON: Record<string, { icon: LucideIcon; tone: string }> = {
   "schedule.changed": { icon: CalendarClock, tone: "bg-info-soft text-info" },
   "schedule.cancelled": { icon: CalendarX2, tone: "bg-danger-soft text-danger" },
   "schedule.unassigned": { icon: UserMinus, tone: "bg-surface-2 text-muted" },
+  "signature.signed": { icon: FileSignature, tone: "bg-success-soft text-success" },
+  "signature.change_order_signed": { icon: FileSignature, tone: "bg-success-soft text-success" },
+  "signature.declined": { icon: FileX2, tone: "bg-danger-soft text-danger" },
+  "signature.change_order_declined": { icon: FileX2, tone: "bg-danger-soft text-danger" },
+  "invoice.paid": { icon: CircleDollarSign, tone: "bg-success-soft text-success" },
+  "invoice.payment": { icon: CircleDollarSign, tone: "bg-brand-soft text-brand" },
+  "invoice.payment_online": { icon: CircleDollarSign, tone: "bg-brand-soft text-brand" },
+  "team.joined": { icon: UserPlus, tone: "bg-accent-soft text-accent" },
+  "system.test": { icon: BellRing, tone: "bg-brand-soft text-brand" },
 };
 
 export default async function NotificationsPage() {
@@ -26,7 +36,19 @@ export default async function NotificationsPage() {
   const [items, unread] = await Promise.all([listNotifications(ctx, { limit: 100 }), unreadCount(ctx)]);
   return (
     <div className="mx-auto max-w-2xl">
-      <ScreenBar back="/app" backLabel="Back to home" title="Notifications" right={unread ? <MarkAllRead /> : undefined} />
+      <ScreenBar
+        back="/app"
+        backLabel="Back to home"
+        title="Notifications"
+        right={
+          <>
+            {unread ? <MarkAllRead /> : null}
+            <Link href="/app/more/notifications" aria-label="Notification settings" title="Notification settings" data-testid="notification-settings" className="flex size-11 items-center justify-center rounded-full text-text hover:bg-surface-2">
+              <Settings2 className="size-6" />
+            </Link>
+          </>
+        }
+      />
       {items.length ? (
         <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-card" data-testid="notification-list">
           {items.map((n) => {
@@ -48,7 +70,7 @@ export default async function NotificationsPage() {
           })}
         </ul>
       ) : (
-        <EmptyState icon={<Bell />} title="No notifications yet" body="You'll hear here when you're scheduled, when a visit moves or is cancelled, and before it starts." />
+        <EmptyState icon={<Bell />} title="No notifications yet" body="You'll hear here when you're scheduled or a visit changes, when a client signs, when a payment arrives and when someone joins your team." />
       )}
     </div>
   );

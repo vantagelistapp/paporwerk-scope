@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Push Notifications capability. Xcode switches this to "production" when you archive for TestFlight / the App Store. -->
+	<key>aps-environment</key>
+	<string>development</string>
+	<!-- Universal links (/sign/, /invoice/, /invite/, /app/) and shared web credentials. npm run native:sync writes the host. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:web-production-e32cdd2f.up.railway.app</string>
+		<string>webcredentials:web-production-e32cdd2f.up.railway.app</string>
+	</array>
+</dict>
+</plist>
