@@ -6,6 +6,7 @@ import { Pencil } from "lucide-react";
 import { Button, Field, FormError, Input, Select, Textarea } from "@/components/ui";
 import { Sheet } from "./sheet";
 import { updateProjectAction } from "@/app/app/projects/[id]/actions";
+import { WebPurchaseOnly } from "@/components/shell/store-gate";
 
 type Opt = { id: string; name: string };
 export interface EditableProject {
@@ -28,7 +29,7 @@ export function EditProjectButton({ project, properties, customers }: { project:
         <form action={act} className="space-y-4" key={open ? "open" : "closed"}>
           <FormError message={state && !state.ok ? state.error : null} />
           {state && !state.ok && /limit/i.test(state.error) && (
-            <Link href="/app/more/plan" className="inline-block text-sm font-medium text-brand underline underline-offset-2">See plans and usage</Link>
+            <WebPurchaseOnly><Link href="/app/more/plan" className="inline-block text-sm font-medium text-brand underline underline-offset-2">See plans and usage</Link></WebPurchaseOnly>
           )}
           <Field label="Project name" htmlFor="ep-name" error={state && !state.ok ? state.fieldErrors?.name : undefined}>
             <Input id="ep-name" name="name" defaultValue={project.name} required maxLength={200} />

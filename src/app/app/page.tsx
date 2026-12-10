@@ -1,5 +1,11 @@
 import Link from "next/link";
-import { AlertTriangle, Bell, Building2, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, UsersRound, X } from "lucide-react";
+import { AlertTriangle, BarChart3, Bell, Building2, CalendarDays, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, Receipt, UsersRound, X } from "lucide-react";
+import { todaySchedule } from "@/server/services/schedule";
+import { MiniEventList, toCal } from "@/components/schedule/views";
+import { fmtDay } from "@/lib/schedule/time";
+import { invoiceDashboard } from "@/server/services/invoices";
+import { formatMoney } from "@/lib/calc/decimal";
+import { fmtIsoDate } from "@/lib/invoicing/terms";
 import { Card, CardBody, CardHeader, LinkButton } from "@/components/ui";
 import { requireSession } from "@/server/auth/session";
 import { can, canEdit } from "@/server/context";
@@ -23,13 +29,17 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const s = await requireSession();
   const { ctx, org } = s;
   const welcome = (await searchParams).welcome === "1";
-  const [stats, review, cover, recent, usage] = await Promise.all([
+  const [stats, review, cover, recent, usage, invoices, today] = await Promise.all([
     homeStats(ctx),
     reviewQueue(ctx),
     latestCoverPhoto(ctx),
     listProjects(ctx, { status: "active", limit: 4 }),
     usageThisMonth(ctx.orgId),
+    invoiceDashboard(ctx),
+    todaySchedule(ctx),
   ]);
+  const todayEvents = today.events.map(toCal);
+  const todayOpen = todayEvents.filter((e) => e.status === "scheduled").length;
   const plan = planFor(ctx.plan);
   const gaps = brandingGaps(org);
   const office = can(ctx, "org.view"); // false for field techs: no reports, clients, company or plan rows
@@ -96,8 +106,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           ) : (
             <HomeRow href="/app/projects" icon={<ListChecks />} label="Scope Items" meta={plural(stats.scopeItems, "item")} />
           )}
+          <HomeRow href="/app/schedule" icon={<CalendarDays />} label="Schedule" meta={todayEvents.length ? `${todayEvents.length} today` : undefined} />
           {office && <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />}
+          {invoices && <HomeRow href="/app/invoices" icon={<Receipt />} label="Invoices" meta={invoices.openCount ? `${formatMoney(invoices.outstanding, invoices.currency)} open` : invoices.draftCount ? plural(invoices.draftCount, "draft") : undefined} metaClassName={invoices.overdueCount ? "font-medium text-danger" : undefined} />}
           {office && <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />}
+          {can(ctx, "reports.view") && <HomeRow href="/app/reports" icon={<BarChart3 />} label="Business reports" meta={plan.features.reports ? "Win rate · cash · crew" : "Pro"} />}
           <SyncRow />
         </nav>
       </div>
@@ -125,6 +138,20 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </Card>
         )}
 
+        <Card data-testid="home-today">
+          <CardHeader
+            title={today.mine ? "Your day" : "Today"}
+            description={`${fmtDay(today.today, { weekday: "long", month: "long", day: "numeric" })}${todayEvents.length ? ` · ${todayOpen} to go` : ""}`}
+            action={<Link href="/app/schedule" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">Schedule</Link>}
+          />
+          {todayEvents.length ? (
+            <div className="mt-2 border-t border-border"><MiniEventList events={todayEvents.slice(0, 6)} tz={today.tz} /></div>
+          ) : (
+            <CardBody className="pt-2 text-sm text-muted">Nothing scheduled today.{can(ctx, "schedule.edit") ? <> <Link href="/app/schedule" className="font-medium text-brand">Schedule a visit</Link></> : null}</CardBody>
+          )}
+          {todayEvents.length > 6 && <Link href="/app/schedule" className="block border-t border-border px-4 py-3 text-sm font-medium text-brand sm:px-5">{todayEvents.length - 6} more today</Link>}
+        </Card>
+
         {review.total > 0 && (
           <Card id="needs-review" className="scroll-mt-4 border-warning/40">
             <CardBody className="pb-2">
@@ -144,6 +171,42 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 </li>
               ))}
             </ul>
+          </Card>
+        )}
+
+        {invoices && invoices.openCount > 0 && (
+          <Card data-testid="home-invoices">
+            <CardHeader title="Outstanding invoices" action={<Link href="/app/invoices?filter=open" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">All</Link>} />
+            <CardBody className="pt-3">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <p className="tabular text-2xl font-bold tracking-tight">{formatMoney(invoices.outstanding, invoices.currency)}</p>
+                  <p className="text-sm text-muted">{plural(invoices.openCount, "open invoice")}</p>
+                </div>
+                {invoices.overdueCount > 0 ? (
+                  <Link href="/app/invoices?filter=overdue" className="rounded-xl bg-danger-soft px-3 py-2 text-right text-danger">
+                    <span className="block tabular text-[15px] font-semibold">{formatMoney(invoices.overdue, invoices.currency)}</span>
+                    <span className="block text-xs">{invoices.overdueCount} overdue</span>
+                  </Link>
+                ) : <span className="text-sm text-success">Nothing overdue</span>}
+              </div>
+            </CardBody>
+            {invoices.oldestOverdue.length > 0 && (
+              <ul className="divide-y divide-border border-t border-border">
+                {invoices.oldestOverdue.map((r) => (
+                  <li key={r.invoice.id}>
+                    <Link href={`/app/invoices/${r.invoice.id}`} className="flex min-h-14 items-center gap-3 px-4 py-2 hover:bg-surface-2/60 sm:px-5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium">{r.invoice.number} · {r.projectName}</span>
+                        <span className="block truncate text-xs text-danger">Due {fmtIsoDate(r.invoice.dueDate)}</span>
+                      </span>
+                      <span className="tabular text-sm font-semibold">{formatMoney(r.invoice.balanceDue, r.invoice.currency)}</span>
+                      <ChevronRight className="size-5 text-subtle" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         )}
 

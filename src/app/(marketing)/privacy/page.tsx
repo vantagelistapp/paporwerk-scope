@@ -19,6 +19,7 @@ const TOC = [
   { id: "third-parties", label: "Who else sees data" },
   { id: "retention", label: "Retention" },
   { id: "rights", label: "Export, deletion & your rights" },
+  { id: "deletion", label: "Deleting your account" },
   { id: "customers", label: "Your customers' information" },
   { id: "cookies", label: "Cookies & local storage" },
   { id: "changes", label: "Changes & contact" },
@@ -48,6 +49,8 @@ export default function PrivacyPage() {
       </ul>
       <h3>Usage and technical data</h3>
       <p>Sign-in events, an audit trail of significant actions within your organization (for example, issuing a document or revoking a share link), counts of processing runs for plan limits, and standard server logs (IP address, browser type, timestamps) used for security and troubleshooting.</p>
+      <h3>Push notification tokens</h3>
+      <p>If you turn on push notifications on a device, we store that device&apos;s push token (from Apple, Google Firebase or your browser), the platform and app version, so we can deliver the notifications you chose. Turning push off, signing out on that device, or deleting your account removes it.</p>
 
       <h2 id="use">How we use it</h2>
       <ul>
@@ -88,7 +91,26 @@ export default function PrivacyPage() {
       </ul>
 
       <h2 id="rights">Export, deletion & your rights</h2>
-      <p>You can export projects, scope items and documents (CSV and PDF) at any time from within the app. You can delete individual projects, and you can ask us to delete your account and organization. Depending on where you live, you may also have rights to access, correct, restrict or object to processing of your personal information; contact us through <Link href="/support">Support</Link> and we will respond within the time required by applicable law.</p>
+      <p>You can export projects, scope items and documents (CSV and PDF) at any time from within the app. You can delete individual photos and voice notes, and you can delete your account (and, where you are its only member, your organization) yourself in the app — see below. Depending on where you live, you may also have rights to access, correct, restrict or object to processing of your personal information; contact us through <Link href="/support">Support</Link> and we will respond within the time required by applicable law.</p>
+
+      <h2 id="deletion">Deleting your account</h2>
+      <p>Open <strong>More → Account → Delete account</strong> in the app or on the web (step-by-step: <Link href="/account-deletion">Delete your account</Link>). You confirm with your password, or with a fresh Apple / Google sign-in if your account has no password, and by typing DELETE. Deletion takes effect immediately.</p>
+      <h3>What is deleted</h3>
+      <ul>
+        <li>Your account: name, email address, password hash, linked Apple / Google sign-ins (we also revoke Scope&apos;s access at Apple), every session on every device, push notification devices, notification settings, calendar subscription links and your Google Calendar connection (access revoked).</li>
+        <li>Your membership in every organization.</li>
+        <li>Any organization where you are the <strong>only member</strong>, with everything in it: projects, photos, recordings, transcripts, measurements, scope items, documents and PDFs, signatures and acknowledgment records, estimates, invoices and payment records, customers and properties, templates, schedule, integrations (QuickBooks access revoked) and stored files. Its Scope subscription is cancelled. Customer links to its documents and invoices stop working, so download anything you or your customers need first.</li>
+        <li>If you are the only owner of an organization that has other members, you first make another member the owner, or choose to delete that organization as well (everyone in it then loses access).</li>
+      </ul>
+      <h3>What is kept, and why</h3>
+      <ul>
+        <li><strong>Organizations you leave keep their records.</strong> Projects, documents and invoices you worked on belong to that organization, which is responsible for them (for example for tax or contract records). Documents that were already issued or signed keep your name as preparer, because changing an issued or signed document would break its integrity check. Your account is removed from them; elsewhere you appear as a former member.</li>
+        <li>In those organizations we remove your email address from the activity history and from invitation records, and the IP addresses recorded with your actions.</li>
+        <li>A deletion record without your name or email (account identifier, affected organization identifiers, date and counts), kept to show that the deletion was carried out.</li>
+        <li>If your organization ever paid for a plan, our payment processor Stripe keeps the subscription invoices and payment records it is legally required to keep. We do not delete a contractor&apos;s own Stripe account used for online invoice payments; that account belongs to them.</li>
+        <li>Copies in database backups until those backups roll over on their normal schedule.</li>
+      </ul>
+      <p>If you can&apos;t sign in, contact us through <Link href="/support">Support</Link> from the email address on your account and we will delete it on your behalf.</p>
 
       <h2 id="customers">Your customers&apos; information</h2>
       <p>When you record details about your customers, tenants or their properties, you are responsible for having a lawful basis to do so and for telling them how you use Scope where required. For that information we act on your behalf; we use it only to provide the service to you.</p>

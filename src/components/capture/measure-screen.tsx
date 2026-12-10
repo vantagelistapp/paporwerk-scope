@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Calculator, Link2, Ruler, Trash2 } from "lucide-react";
+import { Calculator, Camera, Link2, Ruler, Trash2 } from "lucide-react";
 import { Button, Select } from "@/components/ui";
 import { qtyStr } from "@/lib/calc/decimal";
 import { FORMULAS } from "@/lib/calc/measure";
@@ -123,8 +123,13 @@ export function MeasureScreen({ projectId, areas: initialAreas, items, measureme
                       <span className="font-normal text-muted"> · {m.label !== head ? `${m.label} · ` : ""}{head}</span>
                     </p>
                     <p className="truncate text-xs text-subtle">
-                      {[ins, areaName(m.areaId), m.status === "approximate" ? "approximate" : null].filter(Boolean).join(" · ")}
+                      {[ins, m.rawText ? `typed ${m.rawText}` : null, areaName(m.areaId), m.status === "approximate" ? "approximate" : null].filter(Boolean).join(" · ")}
                     </p>
+                    {m.photoId ? (
+                      <Link href={`/app/projects/${projectId}/photos/${m.photoId}`} className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-xs font-medium text-brand" data-testid="measurement-photo-link">
+                        <Camera className="size-3.5 shrink-0" /> From photo markup
+                      </Link>
+                    ) : null}
                     {applied && m.scopeItemId ? (
                       <Link href={`/app/projects/${projectId}/scope/${m.scopeItemId}`} className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-xs font-medium text-brand">
                         <Link2 className="size-3.5 shrink-0" /> {applied}

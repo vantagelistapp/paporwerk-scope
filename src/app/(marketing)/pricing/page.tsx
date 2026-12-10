@@ -27,6 +27,10 @@ const FEATURE_LABELS: Record<keyof PlanLimits["features"], string> = {
   advancedTemplates: "Advanced trade templates",
   orgTemplates: "Organization templates",
   permissions: "Roles & permissions",
+  invoicing: "Estimates, invoices & payment tracking",
+  onlinePayments: "Online invoice payments (your own Stripe account)",
+  accountingSync: "QuickBooks Online sync (invoices & payments)",
+  reports: "Business reports: win rate, job value, cash & crew activity",
 };
 
 const RECOMMENDED = "pro";

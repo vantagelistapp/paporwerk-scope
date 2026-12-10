@@ -19,6 +19,7 @@ import { buildSignedPdf, type CertificateEvent } from "@/server/pdf/certificate"
 import { pdfPageCount } from "@/server/pdf/append";
 import { getRevisionPdf } from "./documents";
 import { markChangeOrderStatus } from "./change-orders";
+import { membersWith, notify } from "./notifications";
 
 /**
  * Client e-signature requests.
@@ -578,6 +579,31 @@ async function reflectOnContract(r: Extract<SignResolution, { state: "ok" }>, ip
   }
 }
 
+/**
+ * Tells the team a client signed / declined: the person who sent the request plus owners/admins
+ * (only people who can see documents). In-app + push per their preferences. Never throws.
+ */
+async function notifySignatureOutcome(r: Extract<SignResolution, { state: "ok" }>, outcome: "signed" | "declined", typedName?: string) {
+  try {
+    const office = new Set(await membersWith(r.org.id, "documents.view"));
+    const admins = await membersWith(r.org.id, "org.settings");
+    const to = [...new Set([...(r.createdBy ? [r.createdBy] : []), ...admins])].filter((u) => office.has(u));
+    const isCo = r.document.kind === "change_order" && !!r.document.changeOrderId;
+    const what = isCo ? `Change order ${r.document.number}` : `${r.document.number} ${r.document.title}`.trim();
+    const who = typedName || r.request.signerName;
+    await notify({ orgId: r.org.id }, to, {
+      kind: isCo ? `signature.change_order_${outcome}` : `signature.${outcome}`,
+      title: outcome === "signed" ? `${who} signed ${what}` : `${who} declined ${what}`,
+      body: outcome === "signed" ? `Revision ${r.revision.revisionCode} is signed. The signed PDF is ready.` : "Open it to see their reason and send a revised version.",
+      link: isCo ? `/app/projects/${r.document.projectId}/change-orders/${r.document.changeOrderId}` : `/app/documents/${r.document.id}`,
+      entity: { type: "signature_request", id: r.request.id },
+      dedupeKey: `signature.${outcome}:${r.request.id}`,
+    });
+  } catch (e) {
+    console.error("[signatures] notification failed", e);
+  }
+}
+
 /** Client signs. One-time and race-safe. */
 export async function signDocument(token: string, input: z.input<typeof SignInput>, meta: PublicMeta) {
   const d = SignInput.parse(input);
@@ -627,6 +653,7 @@ export async function signDocument(token: string, input: z.input<typeof SignInpu
   }
   await reflectOnChangeOrder(r, "acknowledged", meta.ip);
   await reflectOnContract(r, meta.ip);
+  await notifySignatureOutcome(r, "signed", d.typedName);
   return { id: signed.id, signedAt: signed.signedAt!, typedName: signed.typedName!, signedPdfSha256 };
 }
 
@@ -650,6 +677,7 @@ export async function declineSignature(token: string, input: z.input<typeof Decl
     return u;
   });
   await reflectOnChangeOrder(r, "declined", meta.ip);
+  await notifySignatureOutcome(r, "declined");
   return { id: u.id, declinedAt: u.declinedAt! };
 }
 

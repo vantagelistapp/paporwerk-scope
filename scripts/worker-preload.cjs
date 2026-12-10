@@ -1,4 +1,5 @@
 // Lets server modules (which `import "server-only"`) load in the plain-Node worker process.
+/* eslint-disable @typescript-eslint/no-require-imports -- plain CommonJS preload for the Node worker */
 const Module = require("module");
 const path = require("path");
 const empty = path.join(__dirname, "..", "node_modules", "server-only", "empty.js");

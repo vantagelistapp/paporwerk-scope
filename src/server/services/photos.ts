@@ -4,12 +4,12 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "dri
 import { z } from "zod";
 import sharp from "sharp";
 import { db } from "@/server/db";
-import { annotations, areas, observations, photos, projects, punchItemPhotos, punchItems, scopeItemPhotos, scopeItems, walkthroughs } from "@/server/db/schema";
+import { annotations, areas, measurements, observations, photos, projects, punchItemPhotos, punchItems, scopeItemPhotos, scopeItems, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertOwnCapture, assertRole } from "@/server/context";
+import { assertOwnCapture, assertRole, effectiveRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
-import { invalid, limitReached, notFound } from "@/server/errors";
+import { forbidden, invalid, limitReached, notFound } from "@/server/errors";
 import { env } from "@/server/env";
 import { orgKey, signedMediaUrl, storage } from "@/server/storage";
 import { metered, paidAiAllowed } from "@/server/ai/metering";
@@ -459,39 +459,68 @@ export async function getAnnotation(ctx: OrgContext, photoId: string): Promise<A
   return a ?? null;
 }
 
+/**
+ * Field techs may mark up any photo on a project they're assigned to (tenancy already hides the
+ * others), but never overwrite or remove markup someone else saved — even on a photo they took
+ * (annotations.created_by = whoever saved the markup last). Everyone else with capture access may
+ * edit any markup.
+ */
+function assertMayMarkUp(ctx: OrgContext, existing: Annotation | undefined) {
+  if (effectiveRole(ctx) !== "field_tech") return;
+  if (existing && existing.createdBy !== ctx.userId) {
+    throw forbidden("This photo's markup was saved by someone else. Field techs can only change their own markup.");
+  }
+}
+
+/** Measurement links in shapes that don't belong to the photo's project are dropped (label kept). */
+async function keepValidMeasurementLinks(ctx: OrgContext, projectId: string, shapes: AnnotationShape[]): Promise<AnnotationShape[]> {
+  const ids = [...new Set(shapes.flatMap((s) => (s.type === "dimension" && s.measurementId ? [s.measurementId] : [])))];
+  if (!ids.length) return shapes;
+  const rows = await db
+    .select({ id: measurements.id })
+    .from(measurements)
+    .where(inOrg(ctx, measurements, inArray(measurements.id, ids), eq(measurements.projectId, projectId)));
+  const ok = new Set(rows.map((r) => r.id));
+  return shapes.map((s) => (s.type === "dimension" && s.measurementId && !ok.has(s.measurementId) ? { ...s, measurementId: null } : s));
+}
+
 /** Validate and save shapes, then render a flattened JPEG (renderedKey). Empty list clears. */
 export async function saveAnnotations(ctx: OrgContext, photoId: string, shapesInput: unknown): Promise<Annotation | null> {
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
-  assertOwnCapture(ctx, p.createdBy, "photos");
-  const shapes: AnnotationShape[] = parseAnnotationShapes(shapesInput);
+  const [prev] = await db.select().from(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).limit(1);
+  assertMayMarkUp(ctx, prev);
+  let shapes: AnnotationShape[] = parseAnnotationShapes(shapesInput);
   if (!shapes.length) {
     await clearAnnotations(ctx, photoId);
     return null;
   }
+  shapes = await keepValidMeasurementLinks(ctx, p.projectId, shapes);
   const display = await storage().get(p.displayKey);
   const rendered = await renderAnnotatedJpeg(display, shapes);
   const renderedKey = orgKey(ctx.orgId, "photos", `${p.id}-annotated-${Date.now().toString(36)}.jpg`);
   await storage().put(renderedKey, rendered.buffer, "image/jpeg");
-  const [prev] = await db.select().from(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).limit(1);
   const [row] = await db
     .insert(annotations)
     .values({ orgId: ctx.orgId, photoId, shapes, renderedKey, createdBy: ctx.userId })
-    .onConflictDoUpdate({ target: annotations.photoId, set: { shapes, renderedKey, updatedAt: new Date() }, setWhere: eq(annotations.orgId, ctx.orgId) })
+    .onConflictDoUpdate({ target: annotations.photoId, set: { shapes, renderedKey, createdBy: ctx.userId, updatedAt: new Date() }, setWhere: eq(annotations.orgId, ctx.orgId) })
     .returning();
   if (!row) {
     await storage().delete(renderedKey);
     throw notFound("Photo");
   }
   if (prev?.renderedKey && prev.renderedKey !== renderedKey) await storage().delete(prev.renderedKey).catch(() => undefined);
-  await audit(ctx, "photo.annotate", { type: "photo", id: photoId }, { projectId: p.projectId, shapes: shapes.length });
+  const counts: Record<string, number> = {};
+  for (const sh of shapes) counts[sh.type] = (counts[sh.type] ?? 0) + 1;
+  await audit(ctx, "photo.annotate", { type: "photo", id: photoId }, { projectId: p.projectId, shapes: shapes.length, types: counts });
   return row;
 }
 
 export async function clearAnnotations(ctx: OrgContext, photoId: string): Promise<void> {
   assertRole(ctx, "member");
   const p = await owned(ctx, photos, photoId, "Photo");
-  assertOwnCapture(ctx, p.createdBy, "photos");
+  const [existing] = await db.select().from(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).limit(1);
+  assertMayMarkUp(ctx, existing);
   const [prev] = await db.delete(annotations).where(inOrg(ctx, annotations, eq(annotations.photoId, photoId))).returning();
   if (prev?.renderedKey) await storage().delete(prev.renderedKey).catch(() => undefined);
   if (prev) await audit(ctx, "photo.annotations_clear", { type: "photo", id: photoId }, { projectId: p.projectId });

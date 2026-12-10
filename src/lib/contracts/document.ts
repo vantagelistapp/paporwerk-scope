@@ -15,6 +15,7 @@
 import { z } from "zod";
 import type { DocumentKind, OrganizeBy, PhotoPhase, ProjectMode, QuantityStatus } from "./domain";
 import { DOCUMENT_KINDS, ORGANIZE_BY } from "./domain";
+import type { MarkupLegend } from "./annotation";
 
 export const DOCUMENT_SNAPSHOT_VERSION = "1.0.0";
 
@@ -90,7 +91,7 @@ export const DOCUMENT_KIND_DESCRIPTIONS: Record<DocumentKind, string> = {
   progress_report: "Progress observations and photos for a date range.",
   before_after: "Paired before and after photos, by location.",
   photo_package: "Photo documentation with captions, phases and capture times.",
-  estimate: "Preliminary priced scope with calculation assumptions. Requires pricing.",
+  estimate: "Priced scope for the client to accept, with totals, tax and validity. Requires pricing.",
 };
 
 /* ─────────── Snapshot ─────────── */
@@ -137,6 +138,8 @@ export interface SnapshotPhoto {
   key: string;
   thumbKey: string;
   annotated: boolean;
+  /** Numbered pin notes + dimension labels of the markup (absent in snapshots made before Dec 2026). */
+  markup?: MarkupLegend | null;
   caption: string | null;
   /** Only present when aiDescriptionStatus === "confirmed". */
   confirmedDescription: string | null;
@@ -341,6 +344,12 @@ export function acknowledgmentStatementForResponse(revisionCode: string, respons
     case "questions":
       return `I have received ${revisionCode} and have questions before acknowledging it. This response is a record of review and is not a contract signature or certification.`;
   }
+}
+
+/** Validity line under an estimate's pricing (estimates are offers; other kinds are for review only). */
+export function pricingValidityNote(kind: DocumentKind, validDays: number | null | undefined): string | null {
+  if (!validDays) return null;
+  return kind === "estimate" ? `This estimate is valid for ${validDays} days from the date it is issued.` : `Prepared for review; figures may need to be revisited after ${validDays} days.`;
 }
 
 export const QUANTITY_STATUS_LABELS: Record<QuantityStatus, string> = {

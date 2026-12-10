@@ -21,4 +21,4 @@ export function pageMeta(path: string, title: string, description: string): Meta
   };
 }
 
-export const PUBLIC_PATHS = ["/about", "/features", "/examples", "/pricing", "/faq", "/support", "/privacy", "/terms", "/limitations"] as const;
+export const PUBLIC_PATHS = ["/about", "/features", "/examples", "/pricing", "/faq", "/support", "/privacy", "/terms", "/limitations", "/account-deletion"] as const;

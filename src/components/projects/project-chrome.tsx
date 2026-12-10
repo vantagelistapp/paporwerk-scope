@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Activity, ArrowLeft, Camera, ChevronLeft, ChevronRight, ClipboardList, DollarSign, FilePenLine, FileText, Footprints, Images, Info, Layers, ListChecks, Mic,
-  MoreHorizontal, Table2, X,
+  CalendarDays, MoreHorizontal, Receipt, Table2, X,
 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Sheet } from "./sheet";
@@ -16,11 +16,13 @@ const SECTION_TITLES: Record<string, string> = {
   pricing: "Pricing",
   punch: "Punch list",
   "change-orders": "Change orders",
+  invoices: "Estimates & invoices",
+  schedule: "Schedule",
   documents: "Documents & reports",
   activity: "Activity",
 };
 const NESTED_TITLES: Record<string, string> = { photos: "Photo", "change-orders": "Change order", documents: "Document", scope: "Scope item" };
-const LEAF_TITLES: Record<string, string> = { annotate: "Annotate photo" };
+const LEAF_TITLES: Record<string, string> = { annotate: "Mark up photo" };
 
 /**
  * Routes that draw their own mockup-style top bar (back chevron + title + actions), so the
@@ -80,9 +82,11 @@ export function ProjectChrome({ projectId, name, overview, walkthroughs, areas, 
 
   const links = [
     { href: `${base}/capture`, label: "Capture", icon: Mic },
+    { href: `${base}/schedule`, label: "Schedule", icon: CalendarDays },
     { href: `${base}/pricing`, label: "Pricing", icon: DollarSign },
     { href: `${base}/punch`, label: "Punch list", icon: ListChecks },
     { href: `${base}/change-orders`, label: "Change orders", icon: FilePenLine },
+    { href: `${base}/invoices`, label: "Estimates & invoices", icon: Receipt },
     { href: `${base}/documents`, label: "Documents & reports", icon: FileText },
     { href: `${base}/activity`, label: "Activity", icon: Activity },
     { href: `${base}/scope`, label: "Edit scope (table)", icon: Table2 },

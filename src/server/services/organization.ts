@@ -13,6 +13,7 @@ import { env } from "@/server/env";
 import { sniffMime } from "@/server/auth/api";
 import { orgKey, signedMediaUrl, storage } from "@/server/storage";
 import { hashPassword, verifyPassword } from "@/server/auth/crypto";
+import { isValidTimeZone } from "@/lib/schedule/time";
 
 /* ─────────── Organization branding ─────────── */
 const opt = (max = 500) => z.string().trim().max(max).optional().nullable().transform((v) => (v ? v : null));
@@ -44,6 +45,14 @@ export const OrgBrandingInput = z.object({
   defaultMarkupPct: pctField("Markup"),
   defaultWastePct: pctField("Waste"),
   currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code").default("USD"),
+  /** IANA zone for the schedule. Empty = leave unchanged (still unset until the first event is scheduled). */
+  timeZone: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((v) => v || undefined)
+    .refine((v) => v === undefined || isValidTimeZone(v), "Pick a valid time zone"),
 });
 
 export async function getOrganization(ctx: OrgContext) {

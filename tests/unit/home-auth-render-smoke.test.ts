@@ -36,7 +36,7 @@ describe("home + auth UI smoke render", () => {
     expect([dayPart(6), dayPart(13), dayPart(20), dayPart(2)]).toEqual(["morning", "afternoon", "evening", "evening"]);
   });
   it("renders the home header, rows and sync row", () => {
-    expect(renderToString(createElement(HomeHeader))).toContain('href="/app/activity"');
+    expect(renderToString(createElement(HomeHeader))).toContain('href="/app/notifications"');
     expect(renderToString(createElement(HomeRow, { href: "/app/projects", icon: null, label: "Projects", meta: "3 active" }))).toContain("3 active");
     expect(renderToString(createElement(SyncRow))).toContain("All synced");
   });

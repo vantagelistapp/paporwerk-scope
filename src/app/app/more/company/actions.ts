@@ -6,7 +6,7 @@ import { removeLogo, updateOrganization } from "@/server/services/organization";
 
 const FIELDS = [
   "name", "legalName", "email", "phone", "website", "addressLine1", "addressLine2", "city", "region", "postalCode", "country",
-  "licenseText", "brandColor", "documentFooter", "defaultTaxRatePct", "defaultMarkupPct", "defaultWastePct", "currency",
+  "licenseText", "brandColor", "documentFooter", "defaultTaxRatePct", "defaultMarkupPct", "defaultWastePct", "currency", "timeZone",
 ] as const;
 
 export async function updateCompanyAction(_prev: unknown, fd: FormData): Promise<ActionResult<void>> {

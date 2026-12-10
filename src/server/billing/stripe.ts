@@ -33,7 +33,7 @@ export async function stripeRequest<T = Record<string, unknown>>(
   method: "GET" | "POST" | "DELETE",
   path: string,
   params: Record<string, Param> = {},
-  opts: { idempotencyKey?: string } = {},
+  opts: { idempotencyKey?: string; /** Connect: act on this connected account (Stripe-Account header). */ stripeAccount?: string } = {},
 ): Promise<T> {
   if (!cfg.enabled || !cfg.secretKey) throw new StripeError(0, "billing_disabled", "Billing is not enabled");
   const body = method === "POST" ? encodeForm(params) : undefined;
@@ -45,6 +45,7 @@ export async function stripeRequest<T = Record<string, unknown>>(
       "Stripe-Version": STRIPE_API_VERSION,
       ...(body !== undefined ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(opts.idempotencyKey ? { "Idempotency-Key": opts.idempotencyKey } : {}),
+      ...(opts.stripeAccount ? { "Stripe-Account": opts.stripeAccount } : {}),
     },
     body,
     signal: AbortSignal.timeout(20_000),

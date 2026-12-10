@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useMemo, useState } from "react";
-import { Calculator, Info } from "lucide-react";
+import { Calculator, ChevronRight, Info, Receipt } from "lucide-react";
 import { Button, EmptyState, LinkButton } from "@/components/ui";
 import { priceSignedDocument } from "@/lib/calc/signed";
 import type { PricedLine } from "@/lib/calc/pricing";
@@ -31,10 +31,12 @@ function estimatePayload(p: Partial<ClientEstimate>) {
 }
 
 export function PricingWorkspace({
-  projectId, currency, initialEstimate, initialItems, areas, initialMeasurements, canEdit, actions, scopeHref, documentsHref,
+  projectId, currency, initialEstimate, initialItems, areas, initialMeasurements, canEdit, actions, scopeHref, documentsHref, estimatesHref,
 }: {
   projectId: string; currency: string; initialEstimate: ClientEstimate; initialItems: ClientItem[]; areas: { id: string; name: string }[];
   initialMeasurements: ClientMeasurement[]; canEdit: boolean; actions: PricingActions; scopeHref: string; documentsHref: string;
+  /** Estimates & invoices section (office roles only). */
+  estimatesHref?: string | null;
 }) {
   const [estimate, setEstimate] = useState(initialEstimate);
   const [items, setItems] = useState(initialItems);
@@ -114,6 +116,7 @@ export function PricingWorkspace({
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="space-y-5 pb-24 lg:pb-0">
         <OptionalNote documentsHref={documentsHref} />
+        {estimatesHref ? <EstimatesLink href={estimatesHref} /> : null}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SaveIndicator state={saveState} error={autosave.error ?? (bulkState === "error" ? "Couldn't update items" : null)} onRetry={autosave.retry} />
           {canEdit ? (
@@ -189,6 +192,19 @@ export function PricingWorkspace({
         }}
       />
     </div>
+  );
+}
+
+function EstimatesLink({ href }: { href: string }) {
+  return (
+    <a href={href} className="flex min-h-14 items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-2.5 shadow-card hover:bg-surface-2/60" data-testid="pricing-to-estimates">
+      <Receipt className="size-5 shrink-0 text-brand" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold">Estimates &amp; invoices</span>
+        <span className="block truncate text-xs text-muted">Send these prices as an estimate, then bill deposits and invoices</span>
+      </span>
+      <ChevronRight className="size-5 shrink-0 text-subtle" />
+    </a>
   );
 }
 

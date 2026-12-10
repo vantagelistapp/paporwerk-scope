@@ -3,7 +3,7 @@ import Link from "next/link";
 import { CircleAlert, Clock, ShieldCheck } from "lucide-react";
 import { AuthHero } from "../../auth-hero";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
-import { configuredProviders } from "@/server/auth/oauth/providers";
+import { signInProviders } from "@/server/native/request";
 import { getSession } from "@/server/auth/session";
 import { previewInvitation } from "@/server/services/team";
 import { ROLE_META } from "@/lib/contracts/domain";
@@ -41,7 +41,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
 
   const role = ROLE_META[inv.role!];
   const daysLeft = inv.daysLeft ?? 7;
-  const providers = configuredProviders();
+  const providers = await signInProviders();
   const mismatch = session && session.user.email.toLowerCase() !== inv.email!.toLowerCase();
 
   return (

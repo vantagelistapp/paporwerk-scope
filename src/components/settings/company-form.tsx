@@ -1,7 +1,8 @@
 "use client";
 import { useActionState, useState } from "react";
 import { Check } from "lucide-react";
-import { Button, Card, CardBody, CardHeader, Field, FormError, Input, Textarea } from "@/components/ui";
+import { Button, Card, CardBody, CardHeader, Field, FormError, Input, Select, Textarea } from "@/components/ui";
+import { COMMON_TIME_ZONES, DEFAULT_TIME_ZONE } from "@/lib/schedule/time";
 import { updateCompanyAction } from "@/app/app/more/company/actions";
 
 export interface CompanyValues {
@@ -9,11 +10,13 @@ export interface CompanyValues {
   addressLine1: string | null; addressLine2: string | null; city: string | null; region: string | null; postalCode: string | null; country: string | null;
   licenseText: string | null; brandColor: string; documentFooter: string | null;
   defaultTaxRatePct: string | null; defaultMarkupPct: string | null; defaultWastePct: string | null; currency: string;
+  timeZone: string | null;
 }
 /** "8.2500" → "8.25", "0.0000" → "0" */
 const trimPct = (v: string | null) => (v ? v.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") : "0");
 
-export function CompanyForm({ values: v, canEdit }: { values: CompanyValues; canEdit: boolean }) {
+/** `zones`: the full IANA list, computed on the server (browser and server lists can differ). */
+export function CompanyForm({ values: v, canEdit, zones = [] }: { values: CompanyValues; canEdit: boolean; zones?: string[] }) {
   const [state, act, pending] = useActionState(updateCompanyAction, null);
   const [color, setColor] = useState(v.brandColor);
   const fe = state && !state.ok ? state.fieldErrors : undefined;
@@ -74,6 +77,22 @@ export function CompanyForm({ values: v, canEdit }: { values: CompanyValues; can
             <Field label="Markup %" htmlFor="c-markup" error={fe?.defaultMarkupPct}><Input id="c-markup" name="defaultMarkupPct" inputMode="decimal" defaultValue={trimPct(v.defaultMarkupPct)} maxLength={8} /></Field>
             <Field label="Waste %" htmlFor="c-waste" error={fe?.defaultWastePct}><Input id="c-waste" name="defaultWastePct" inputMode="decimal" defaultValue={trimPct(v.defaultWastePct)} maxLength={8} /></Field>
             <Field label="Currency" htmlFor="c-cur" error={fe?.currency}><Input id="c-cur" name="currency" defaultValue={v.currency} maxLength={3} className="uppercase" /></Field>
+          </CardBody>
+        </Card>
+        <Card id="time-zone" className="scroll-mt-4">
+          <CardHeader title="Schedule" description="Days on the schedule, reminders and calendar links use this time zone." />
+          <CardBody>
+            <Field label="Time zone" htmlFor="c-tz" error={fe?.timeZone} hint={v.timeZone ? undefined : `Not set yet: the first scheduled event uses that person's device time zone (until then ${DEFAULT_TIME_ZONE.replace(/_/g, " ")}).`}>
+              <Select id="c-tz" name="timeZone" defaultValue={v.timeZone ?? ""}>
+                {!v.timeZone && <option value="">Not set</option>}
+                <optgroup label="Common">
+                  {COMMON_TIME_ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
+                </optgroup>
+                <optgroup label="All time zones">
+                  {[...new Set([...zones, ...(v.timeZone ? [v.timeZone] : [])])].filter((z) => !COMMON_TIME_ZONES.some((c) => c.id === z)).map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+                </optgroup>
+              </Select>
+            </Field>
           </CardBody>
         </Card>
       </fieldset>

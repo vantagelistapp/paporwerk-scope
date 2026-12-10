@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, eq } from "drizzle-orm";
-import { db } from "@/server/db";
+import { after } from "next/server";
+import { db, type DbOrTx } from "@/server/db";
 import { jobs } from "@/server/db/schema";
 
 /**
@@ -13,10 +14,36 @@ export function registerJob(type: string, h: JobHandler) {
   handlers.set(type, h);
 }
 
-export async function enqueue(type: string, payload: Record<string, unknown>, orgId?: string, runAt?: Date) {
-  const [j] = await db.insert(jobs).values({ type, payload, orgId: orgId ?? null, runAt: runAt ?? new Date() }).returning({ id: jobs.id });
+/**
+ * Queue a job. Pass `opts.tx` to enqueue inside the caller's transaction (the job only becomes
+ * visible to workers once that transaction commits).
+ */
+export async function enqueue(type: string, payload: Record<string, unknown>, orgId?: string, runAt?: Date, opts: { tx?: DbOrTx; maxAttempts?: number } = {}) {
+  const [j] = await (opts.tx ?? db)
+    .insert(jobs)
+    .values({ type, payload, orgId: orgId ?? null, runAt: runAt ?? new Date(), ...(opts.maxAttempts ? { maxAttempts: opts.maxAttempts } : {}) })
+    .returning({ id: jobs.id });
   return j.id;
 }
+
+/** Queue many jobs of one type in a single insert. */
+export async function enqueueMany(type: string, items: { payload: Record<string, unknown>; orgId?: string | null }[], opts: { maxAttempts?: number } = {}) {
+  if (!items.length) return 0;
+  await db.insert(jobs).values(items.map((i) => ({ type, payload: i.payload, orgId: i.orgId ?? null, ...(opts.maxAttempts ? { maxAttempts: opts.maxAttempts } : {}) })));
+  return items.length;
+}
+
+/**
+ * Job types whose handler lives in a module the current process may not have imported yet (a job
+ * can be claimed by any process that drains the queue). Loading the module registers the handler.
+ */
+const LAZY_HANDLERS: Record<string, () => Promise<unknown>> = {
+  "notifications.deliver": () => import("@/server/services/notifications"),
+  "push.send": () => import("@/server/services/push"),
+  "qbo.sync": () => import("@/server/integrations/quickbooks/sync"),
+  "gcal.sync": () => import("@/server/integrations/google/sync"),
+  "storage.purge_org": () => import("@/server/services/account-deletion"),
+};
 
 export async function runPendingJobs(limit = 10): Promise<number> {
   let n = 0;
@@ -31,6 +58,7 @@ export async function runPendingJobs(limit = 10): Promise<number> {
       returning id, type, payload, attempts, max_attempts`);
     const job = claimed.rows[0];
     if (!job) break;
+    if (!handlers.has(job.type) && LAZY_HANDLERS[job.type]) await LAZY_HANDLERS[job.type]().catch((e) => console.error(`[jobs] loading ${job.type}`, e));
     const h = handlers.get(job.type);
     try {
       if (!h) throw new Error(`No handler for job type ${job.type}`);
@@ -50,4 +78,19 @@ export async function runPendingJobs(limit = 10): Promise<number> {
     }
   }
   return n;
+}
+
+/**
+ * Best-effort: drain a few jobs right after the current request's response (Next.js `after()`),
+ * so pushes go out without waiting for the worker. Outside a request (worker, tests) it does
+ * nothing — the worker loop drains the queue there.
+ */
+export function kickJobs(limit = 10) {
+  try {
+    after(async () => {
+      await runPendingJobs(limit).catch((e) => console.error("[jobs] kick failed", e));
+    });
+  } catch {
+    /* not in a request scope */
+  }
 }

@@ -8,6 +8,7 @@ import {
   bulkUpdatePhotos, clearAnnotations, confirmAiDescription, deletePhoto, linkPhotoToScopeItem, pairPhotos, rejectAiDescription,
   saveAnnotations, suggestPhotoDescription, unlinkPhotoFromScopeItem, unpairPhoto, updatePhoto, type SuggestedDescription,
 } from "@/server/services/photos";
+import { measurementLineLabel, saveMarkupMeasurement, type MarkupMeasurementInputT, type MarkupMeasurementOption } from "@/server/services/photo-markup";
 
 const refresh = (projectId: string) => revalidatePath(`/app/projects/${projectId}/photos`, "layout");
 
@@ -69,6 +70,20 @@ export async function saveAnnotationsAction(projectId: string, photoId: string, 
   return run(projectId, async () => {
     await saveAnnotations(ctx, photoId, shapes);
   });
+}
+
+/** Save a dimension line's typed length as a project measurement traced to this photo. */
+export async function saveMarkupMeasurementAction(projectId: string, photoId: string, input: MarkupMeasurementInputT): Promise<ActionResult<MarkupMeasurementOption>> {
+  const ctx = asCapture(await requireCtx());
+  const r = await toResult(async () => {
+    const m = await saveMarkupMeasurement(ctx, photoId, input);
+    return { id: m.id, name: m.label, label: measurementLineLabel(m), photoId: m.photoId, approximate: m.status === "approximate" };
+  });
+  if (r.ok) {
+    revalidatePath(`/app/projects/${projectId}/capture/measure`);
+    revalidatePath(`/app/projects/${projectId}`);
+  }
+  return r;
 }
 
 export async function clearAnnotationsAction(projectId: string, photoId: string): Promise<ActionResult<void>> {

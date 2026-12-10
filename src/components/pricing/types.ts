@@ -56,6 +56,10 @@ export interface ClientMeasurement {
   scopeItemId: string | null;
   areaId: string | null;
   createdBy: string | null;
+  /** Photo a markup dimension line was saved from (optional for older callers). */
+  photoId?: string | null;
+  /** Length as typed on the markup pad, e.g. 12' 4". */
+  rawText?: string | null;
 }
 
 /** Trim NUMERIC "12.5000" → "12.5"; null → "". */
@@ -113,6 +117,8 @@ export function toClientMeasurement(m: typeof measurements.$inferSelect): Client
     scopeItemId: m.scopeItemId,
     areaId: m.areaId,
     createdBy: m.createdBy,
+    photoId: m.photoId,
+    rawText: m.source === "photo" ? m.rawText : null,
   };
 }
 

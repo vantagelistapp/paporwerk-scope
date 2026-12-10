@@ -6,6 +6,7 @@ import { teamOverview } from "@/server/services/team";
 import { planFor } from "@/lib/plans";
 import { ROLE_META } from "@/lib/contracts/domain";
 import { TeamManager } from "@/components/settings/team-manager";
+import { WebPurchaseOnly } from "@/components/shell/store-gate";
 
 export const metadata = { title: "Team" };
 
@@ -22,7 +23,7 @@ export default async function TeamPage() {
           <Lock className="mt-0.5 size-4 shrink-0" />
           <span>
             {!plan.features.permissions
-              ? <>Team access with roles is part of the Business plan. <Link href="/app/more/plan" className="font-medium text-brand underline underline-offset-2">Compare plans</Link>{t.canTidy ? " You can still remove people, revoke invites, lower roles and create password reset links." : ""}</>
+              ? <><WebPurchaseOnly inline native="Team roles aren't included in your company's current plan.">Team access with roles is part of the Business plan. <Link href="/app/more/plan" className="font-medium text-brand underline underline-offset-2">Compare plans</Link></WebPurchaseOnly>{t.canTidy ? " You can still remove people, revoke invites, lower roles and create password reset links." : ""}</>
               : "Only owners and admins can manage the team."}
           </span>
         </p>

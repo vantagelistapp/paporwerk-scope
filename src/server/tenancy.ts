@@ -6,7 +6,7 @@ import type { OrgContext } from "./context";
 import { can, isProjectRestricted } from "./context";
 import { notFound } from "./errors";
 import {
-  acknowledgments, annotations, changeOrders, contractBaselines, documentRevisions, documents, estimates, projects, shareLinks, signatureRequests,
+  acknowledgments, annotations, changeOrders, contractBaselines, documentRevisions, documents, estimates, invoiceLines, invoicePayments, invoices, projects, scheduleEvents, shareLinks, signatureRequests,
 } from "./db/schema";
 
 /**
@@ -19,14 +19,18 @@ import {
  *    (project_members). `projects` rows and every table with a `projectId` column are filtered, so
  *    lists come back without unassigned projects and `owned()` answers "not found" for them.
  *  - Pricing visibility: without `pricing.view`, the money tables (estimates, change orders, contract
- *    baselines, documents and their revisions / share links / signature requests) read as empty and
+ *    baselines, documents and their revisions / share links / signature requests, invoices + lines +
+ *    payments) read as empty and
  *    `owned()` answers "not found".
+ *  - Schedule: a field tech sees an event when it belongs to an assigned project OR they are
+ *    assigned to the event itself (schedule_event_assignees), so an event without a project still
+ *    shows for its crew.
  */
 type OrgTable = PgTable & { orgId: PgColumn; id: PgColumn };
 /** Anything carrying the org; role/user (from a session OrgContext) enable role scoping. */
 export type TenantCtx = Pick<OrgContext, "orgId"> & Partial<Pick<OrgContext, "userId" | "role" | "actualRole">>;
 
-const MONEY_TABLES = new Set<unknown>([estimates, changeOrders, contractBaselines, documents, documentRevisions, shareLinks, acknowledgments, signatureRequests]);
+const MONEY_TABLES = new Set<unknown>([estimates, changeOrders, contractBaselines, documents, documentRevisions, shareLinks, acknowledgments, signatureRequests, invoices, invoiceLines, invoicePayments]);
 
 /** SQL: the project ids this person is assigned to (as a subquery). */
 export function assignedProjectIds(ctx: TenantCtx) {
@@ -45,6 +49,9 @@ export function roleScope(ctx: TenantCtx, table: unknown): SQL | undefined {
     if (!ctx.userId) return sql`false`;
     const t = table as Record<string, unknown>;
     if (table === projects) conds.push(sql`${projects.id} in ${assignedProjectIds(ctx)}`);
+    else if (table === scheduleEvents) {
+      conds.push(sql`(${scheduleEvents.projectId} in ${assignedProjectIds(ctx)} or ${scheduleEvents.id} in (select sea.event_id from schedule_event_assignees sea where sea.org_id = ${ctx.orgId} and sea.user_id = ${ctx.userId}))`);
+    }
     else if (is(t.projectId, PgColumn)) conds.push(sql`${t.projectId as PgColumn} in ${assignedProjectIds(ctx)}`);
     else if (table === annotations) conds.push(sql`${annotations.photoId} in (select ph.id from photos ph where ph.org_id = ${ctx.orgId} and ph.project_id in ${assignedProjectIds(ctx)})`);
   }

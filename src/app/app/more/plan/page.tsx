@@ -12,6 +12,8 @@ import { AiSpendMeter } from "@/components/settings/ai-spend-meter";
 import { draftingUsage } from "@/server/services/ai-drafting";
 import { billingOverview } from "@/server/billing";
 import { ManageBillingButtons, UpgradeChooser } from "@/components/billing/billing-buttons";
+import { purchaseUiAllowedForRequest } from "@/server/native/request";
+import { STORE_PLAN_NOTE } from "@/lib/store-policy";
 export const metadata = { title: "Plan & usage" };
 
 const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
@@ -24,6 +26,10 @@ const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
   { key: "advancedTemplates", label: "Advanced templates" },
   { key: "orgTemplates", label: "Organization templates" },
   { key: "permissions", label: "Team roles & permissions" },
+  { key: "invoicing", label: "Estimates & invoices" },
+  { key: "onlinePayments", label: "Online invoice payments" },
+  { key: "accountingSync", label: "QuickBooks Online sync" },
+  { key: "reports", label: "Business reports" },
 ];
 
 const STATUS: Record<string, { label: string; tone: "success" | "info" | "warning" | "danger" | "neutral" }> = {
@@ -42,7 +48,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const ctx = (await requirePermission("org.view")).ctx;
   const sp = await searchParams;
   const plan = planFor(ctx.plan);
-  const [usage, lim, members, drafting, billing] = await Promise.all([usageThisMonth(ctx.orgId), projectLimitStatus(ctx), listMembers(ctx), draftingUsage(ctx), billingOverview(ctx)]);
+  const [usage, lim, members, drafting, billing, purchaseUi] = await Promise.all([usageThisMonth(ctx.orgId), projectLimitStatus(ctx), listMembers(ctx), draftingUsage(ctx), billingOverview(ctx), purchaseUiAllowedForRequest()]);
   const managed = billing.planSource === "subscription" && !!billing.status;
   const status = managed ? STATUS[billing.status!] ?? { label: billing.status!, tone: "neutral" as const } : null;
   const subPlan = billing.subscriptionPlan ? planFor(billing.subscriptionPlan) : plan;
@@ -56,23 +62,29 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
     <div className="mx-auto max-w-4xl">
       <PageHeader title="Plan & usage" back={{ href: "/app/more", label: "More" }} />
 
-      {sp.checkout === "success" && (
+      {!purchaseUi && (
+        <Notice tone="info" icon={<Info className="mt-0.5 size-5 shrink-0" />} testId="store-plan-note">
+          {STORE_PLAN_NOTE}
+        </Notice>
+      )}
+
+      {purchaseUi && sp.checkout === "success" && (
         <Notice tone="success" icon={<CheckCircle2 className="mt-0.5 size-5 shrink-0" />} testId="checkout-success">
           Thanks — Stripe has your checkout. Your plan changes here as soon as Stripe confirms the payment, usually within a few seconds. Refresh if it hasn&apos;t updated yet.
         </Notice>
       )}
-      {sp.checkout === "canceled" && (
+      {purchaseUi && sp.checkout === "canceled" && (
         <Notice tone="info" icon={<XCircle className="mt-0.5 size-5 shrink-0" />}>Checkout was canceled. Nothing was charged.</Notice>
       )}
 
-      {!billing.enabled && !billing.requested && (
+      {purchaseUi && !billing.enabled && !billing.requested && (
         <Notice tone="info" icon={<Info className="mt-0.5 size-5 shrink-0" />} testId="billing-off">
           <strong className="font-semibold">Billing isn&apos;t switched on yet.</strong> Nothing is charged and there&apos;s no card on file. You&apos;re on the {plan.name} plan
           {billing.planSource === "operator" && plan.id !== "free" ? " (complimentary)" : ""}. To change plans, <Link href="/support" className="font-semibold underline underline-offset-2">contact support</Link> and
           we&apos;ll switch your organization manually.
         </Notice>
       )}
-      {!billing.enabled && billing.requested && (
+      {purchaseUi && !billing.enabled && billing.requested && (
         <Notice tone="warning" icon={<AlertTriangle className="mt-0.5 size-5 shrink-0" />} testId="billing-setup">
           <strong className="font-semibold">Billing is being set up</strong>, so checkout isn&apos;t available yet. Nothing is charged.
           {billing.setupIssue ? <span className="mt-1 block text-sm">Setup issue (visible to owners and admins): {billing.setupIssue}. See docs/BILLING_SETUP.md.</span> : null}
@@ -81,7 +93,9 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
 
       {managed && (billing.status === "past_due" || billing.status === "unpaid") && billing.graceEndsAt && (
         <Notice tone="danger" icon={<AlertTriangle className="mt-0.5 size-5 shrink-0" />} testId="past-due">
-          {plan.id !== "free" ? (
+          {!purchaseUi ? (
+            <>Your company&apos;s subscription payment is overdue. {plan.id !== "free" ? <>{subPlan.name} features stay on until <strong className="font-semibold">{fmtDate(billing.graceEndsAt)}</strong>, then the company moves to Free.</> : "The company is on Free for now."} Nothing is deleted.</>
+          ) : plan.id !== "free" ? (
             <>Your last payment didn&apos;t go through. Update your card by <strong className="font-semibold">{fmtDate(billing.graceEndsAt)}</strong> to keep {subPlan.name} features. After that your organization moves to Free — nothing is deleted.</>
           ) : (
             <>Your payment is overdue, so your organization is on Free for now. Update your card to restore {subPlan.name} — all your projects and documents are still here.</>
@@ -107,18 +121,20 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
               {managed && billing.currentPeriodEnd && (billing.status === "active" || billing.status === "trialing" || billing.status === "past_due")
                 ? billing.cancelAtPeriodEnd
                   ? <>Cancels on <strong className="font-semibold text-text">{fmtDate(billing.currentPeriodEnd)}</strong>. You keep {subPlan.name} until then, then move to Free.</>
-                  : <>{billing.status === "trialing" ? "Trial ends" : billing.status === "past_due" ? "Current period ends" : "Renews"} on <strong className="font-semibold text-text">{fmtDate(billing.currentPeriodEnd)}</strong> · ${subPlan.priceMonthlyUsd}/month{billing.interval === "year" ? " (billed annually)" : ""}</>
+                  : <>{billing.status === "trialing" ? "Trial ends" : billing.status === "past_due" ? "Current period ends" : "Renews"} on <strong className="font-semibold text-text">{fmtDate(billing.currentPeriodEnd)}</strong>{purchaseUi ? <> · ${subPlan.priceMonthlyUsd}/month{billing.interval === "year" ? " (billed annually)" : ""}</> : null}</>
                 : managed && billing.status === "canceled"
                   ? "Your subscription has ended. Everything you created is still here."
                   : billing.planSource === "operator" && plan.id !== "free"
                     ? "Set up for you by PAPORWERK — there's nothing to pay."
-                    : plan.priceMonthlyUsd === 0
-                      ? "Free — no card required."
-                      : billing.enabled ? `$${plan.priceMonthlyUsd}/month` : `Listed at $${plan.priceMonthlyUsd}/month once billing launches.`}
+                    : !purchaseUi
+                      ? `Your company is on the ${plan.name} plan.`
+                      : plan.priceMonthlyUsd === 0
+                        ? "Free — no card required."
+                        : billing.enabled ? `$${plan.priceMonthlyUsd}/month` : `Listed at $${plan.priceMonthlyUsd}/month once billing launches.`}
             </p>
           </div>
-          {billing.enabled && billing.canManage && billing.hasCustomer && <ManageBillingButtons />}
-          {billing.enabled && !billing.canManage && <p className="text-sm text-muted">Only owners and admins can change the plan or billing details.</p>}
+          {purchaseUi && billing.enabled && billing.canManage && billing.hasCustomer && <ManageBillingButtons />}
+          {purchaseUi && billing.enabled && !billing.canManage && <p className="text-sm text-muted">Only owners and admins can change the plan or billing details.</p>}
         </CardBody>
       </Card>
 
@@ -126,7 +142,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         <Notice tone="warning" icon={<AlertTriangle className="mt-0.5 size-5 shrink-0" />} testId="over-limit">
           {overProjects ? `You have ${lim.active} active projects; ${plan.name} includes ${lim.limit}. ` : ""}
           {overMembers ? `You have ${members.length} team members; ${plan.name} includes ${plan.members}. ` : ""}
-          Nothing has been removed — existing projects stay open and exportable. To start new ones, complete or archive some{billing.enabled ? ", or upgrade" : ""}.
+          Nothing has been removed — existing projects stay open and exportable. To start new ones, complete or archive some{billing.enabled && purchaseUi ? ", or upgrade" : ""}.
         </Notice>
       )}
 
@@ -156,19 +172,33 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         </p>
       </div>
 
-      {billing.enabled && billing.complimentary && (
+      {purchaseUi && billing.enabled && billing.complimentary && (
         <Notice tone="info" icon={<Info className="mt-0.5 size-5 shrink-0" />} testId="complimentary">
           <strong className="font-semibold">Your plan is complimentary.</strong> There&apos;s nothing to buy here. If you&apos;d like to switch to a paid plan,{" "}
           <Link href="/support" className="font-semibold underline underline-offset-2">contact support</Link>.
         </Notice>
       )}
 
-      {billing.enabled && billing.canManage && !billing.hasLiveSubscription && !billing.complimentary && purchasable.length > 0 && (
+      {purchaseUi && billing.enabled && billing.canManage && !billing.hasLiveSubscription && !billing.complimentary && purchasable.length > 0 && (
         <Section title="Upgrade" className="mt-8">
           <UpgradeChooser plans={purchasable} trialDays={billing.trialDays} />
         </Section>
       )}
 
+      {!purchaseUi ? (
+        <Section title={`Included in ${plan.name}`} className="mt-8">
+          <Card data-testid="plan-included">
+            <ul className="divide-y divide-border">
+              {FEATURE_ROWS.map((f) => (
+                <li key={f.key} className="flex min-h-12 items-center justify-between gap-3 px-4 py-2.5 text-[15px]">
+                  <span>{f.label}</span>
+                  {plan.features[f.key] ? <Check className="size-5 shrink-0 text-success" aria-label="Included" /> : <Minus className="size-5 shrink-0 text-subtle" aria-label="Not included" />}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </Section>
+      ) : (
       <Section title="Compare plans" className="mt-8">
         <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-card">
           <table className="w-full min-w-[640px] text-left text-sm">
@@ -196,6 +226,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         </div>
         <p className="mt-3 text-sm text-muted">{billing.enabled ? "Prices in USD. Moving to a smaller plan never deletes data; limits only apply to new work." : "Plans and limits are provisional and may change before billing launches."}</p>
       </Section>
+      )}
     </div>
   );
 }

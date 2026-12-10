@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { logoutAction } from "@/app/(auth)/actions";
 import { clearDeviceUserData } from "@/lib/offline/device-data";
 import { discardMine, flushQueue, unsyncedCount } from "@/lib/offline/queue";
+import { forgetPushOnThisDevice } from "@/lib/push/client";
 
 /**
  * Log out without silently destroying unsynced captures. With nothing waiting it logs straight out
@@ -24,6 +25,8 @@ export function LogoutButton() {
     try {
       if (deleteQueued) await discardMine();
       await clearDeviceUserData();
+      // Stop this account's pushes reaching this phone / browser once signed out.
+      await forgetPushOnThisDevice();
     } catch {
       /* storage unavailable: nothing to clear */
     }

@@ -208,7 +208,7 @@ export function PhotoGallery({ projectId, photos, areas, filters, totalCount, ca
                     ) : null}
                   </div>
                   <div className="pointer-events-none absolute right-1.5 bottom-1.5 flex gap-1">
-                    {p.annotated ? <Icon label="Annotated"><PenLine /></Icon> : null}
+                    {p.annotated && !canEdit ? <Icon label="Marked up"><PenLine /></Icon> : null}
                     {p.paired ? <Icon label="Before/after pair"><Link2 /></Icon> : null}
                     {p.aiStatus === "suggested" ? <Icon label="AI suggestion awaiting review"><Sparkles /></Icon> : null}
                   </div>
@@ -222,7 +222,7 @@ export function PhotoGallery({ projectId, photos, areas, filters, totalCount, ca
               );
               const cls = cn("relative block w-full overflow-hidden rounded-xl border bg-surface shadow-card transition", isSel ? "border-brand ring-2 ring-brand" : "border-border hover:border-border-strong");
               return (
-                <li key={p.id}>
+                <li key={p.id} className="relative">
                   {selecting ? (
                     <button type="button" aria-pressed={isSel} onClick={() => toggle(p.id)} className={cls}>
                       {inner}
@@ -232,6 +232,19 @@ export function PhotoGallery({ projectId, photos, areas, filters, totalCount, ca
                       {inner}
                     </Link>
                   )}
+                  {canEdit && !selecting ? (
+                    <Link
+                      href={`/app/projects/${projectId}/photos/${p.id}/annotate?from=photos`}
+                      aria-label={p.annotated ? "Edit markup" : "Mark up"}
+                      title={p.annotated ? "Edit markup" : "Mark up"}
+                      data-testid="gallery-markup"
+                      className="group absolute top-0 right-0 flex size-11 items-center justify-center"
+                    >
+                      <span className={cn("flex size-8 items-center justify-center rounded-full shadow-card transition [&>svg]:size-4", p.annotated ? "bg-brand text-brand-fg group-hover:brightness-110" : "bg-black/55 text-white group-hover:bg-black/75")}>
+                        <PenLine />
+                      </span>
+                    </Link>
+                  ) : null}
                 </li>
               );
             })}

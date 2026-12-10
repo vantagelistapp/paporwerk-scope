@@ -35,6 +35,15 @@ export const PERMISSIONS = {
   "documents.create": EDITORS,
   "documents.approve": EDITORS,
   "documents.send": EDITORS,
+  /** Estimates & invoices (money): field techs never see them; viewers read only. */
+  "invoices.view": OFFICE,
+  "invoices.edit": EDITORS,
+  /** Record a manual payment (cash, check, ACH, card, other) against an invoice. */
+  "payments.record": EDITORS,
+  /** Remove a recorded payment (kept in the audit trail). */
+  "payments.remove": ADMINS,
+  /** Online payments (Stripe Connect onboarding) and the external payment link. */
+  "payments.manage": ADMINS,
   "changeOrders.view": OFFICE,
   "changeOrders.edit": EDITORS,
   "changeOrders.send": EDITORS,
@@ -44,6 +53,23 @@ export const PERMISSIONS = {
   "templates.view": OFFICE,
   "templates.edit": EDITORS,
   "activity.view": ALL,
+  /**
+   * Schedule: everyone can open it. Field techs only see events they're assigned to or that belong
+   * to projects they're assigned to (tenancy.ts). Viewers read only.
+   */
+  "schedule.view": ALL,
+  /** Create, edit, reschedule, cancel and delete events; assign crew to them. */
+  "schedule.edit": EDITORS,
+  /** Mark an event completed. Field techs only for events they are assigned to (enforced in the service). */
+  "schedule.complete": CREW,
+  /** Calendar subscription of every event in the company (not only the ones I'm assigned to). */
+  "schedule.feedAll": OFFICE,
+  /**
+   * Business reports (/app/reports): sales, change orders, crew activity. Field techs: none (they
+   * never see money, and per-person activity stays with the office). The money sections additionally
+   * need `pricing.view` + `invoices.view`. Plan-gated (features.reports, Pro+).
+   */
+  "reports.view": OFFICE,
   "exports.project": OFFICE,
   "exports.org": ADMINS,
   "team.view": ALL,
@@ -54,6 +80,17 @@ export const PERMISSIONS = {
   "org.settings": ADMINS,
   "billing.manage": ADMINS,
   "ai.settings": ADMINS,
+  /**
+   * Integrations screen (More → Integrations). Everyone opens it (Google Calendar is per person);
+   * the QuickBooks part is only shown to roles that see money (invoices.view).
+   */
+  "integrations.view": ALL,
+  /** Connect / disconnect QuickBooks, choose its settings, "Sync now" for the whole company. */
+  "integrations.manage": ADMINS,
+  /** Retry the QuickBooks sync of one invoice from its page. */
+  "integrations.sync": EDITORS,
+  /** Connect my own Google Calendar (my assigned schedule events are pushed to it). */
+  "integrations.calendar": ALL,
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

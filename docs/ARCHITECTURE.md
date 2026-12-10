@@ -37,18 +37,23 @@ src/components/   UI. ui/ = primitives, shell/ = navigation, <feature>/ = featur
 10. **No live billing / paid AI** without explicit env configuration; UI must show honest status ("Billing not yet active").
 
 ## Route map
-Public (marketing, `src/app/(marketing)`): `/`, `/features`, `/examples`, `/examples/[slug]`, `/pricing`, `/faq`, `/support`, `/privacy`, `/terms`, `/limitations`
+Well-known: `/.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` (app links, 404 until configured)
+Native app: `capacitor.config.ts`, `ios/`, `android/` — a Capacitor shell loading the hosted app (docs/NATIVE_APP.md)
+Public (marketing, `src/app/(marketing)`): `/`, `/features`, `/examples`, `/examples/[slug]`, `/pricing`, `/faq`, `/support`, `/privacy`, `/terms`, `/limitations`, `/account-deletion` (how to delete an account; Play Console URL). `src/proxy.ts`: inside the store apps `/pricing` and `/about` redirect to `/welcome` (src/lib/store-policy.ts)
 Auth (`src/app/(auth)`): `/login`, `/register`
-Customer view: `/share/[token]` (no login; token-gated, revocable)
+Customer view: `/share/[token]`, `/sign/[token]`, `/invoice/[token]` (no login; token-gated, revocable)
 App (`src/app/app`, requires session):
 - `/app` Home dashboard
 - `/app/capture` Capture launcher (pick project / Quick Scope new)
 - `/app/projects`, `/app/projects/new`
-- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/documents`, `/activity`
+- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/invoices` (Estimates & invoices), `/schedule`, `/documents`, `/activity`
+- `/app/invoices` (all invoices, filters + totals), `/app/invoices/[invoiceId]`
+- `/app/reports` (business reports: sales/win rate, change orders, money, crew activity; filters + CSV)
+- `/app/schedule` (agenda / week / month), `/app/schedule/[eventId]`, `/app/schedule/subscribe` (private iCal link); `/app/notifications` (inbox); project tab `/app/projects/[id]/schedule`
 - `/app/properties`, `/app/properties/[id]`, `/app/customers`
 - `/app/documents` (all docs), `/app/documents/[docId]` (revisions, PDF, share)
-- `/app/more` (settings hub): `/app/more/company` (branding), `/app/more/templates`, `/app/more/plan` (plan & usage), `/app/more/team`, `/app/more/export`, `/app/more/account`
-API: `/api/media/[...key]` (signed), `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
+- `/app/more` (settings hub): `/app/more/notifications` (notification preferences, push on this device), `/app/more/company` (branding), `/app/more/templates`, `/app/more/plan` (plan & usage), `/app/more/payments` (invoice defaults, payment link, Stripe Connect), `/app/more/integrations` (QuickBooks Online, Google Calendar), `/app/more/team`, `/app/more/export`, `/app/more/account`, `/app/more/account/delete` (delete account: per-company outcome, transfer ownership, re-auth + typed confirmation)
+API: `/api/media/[...key]` (signed), `/api/reports/[section]` (CSV), `/api/calendar/[token].ics` (public, revocable token), `/api/schedule/[eventId]/ics`, `/api/notifications`, `/api/push/{status,devices,devices/lookup,test}`, `/api/invoices/[invoiceId]/pdf`, `/api/payments/webhook`, `/api/integrations/[provider]/{start,callback}`, `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
 
 ## Service ownership (who edits what)
 | Lane | Owns |

@@ -1,4 +1,5 @@
 import "server-only";
+import { legendLines } from "@/components/photos/annotation-geometry";
 /**
  * Editable Word (.docx) rendering of a frozen DocumentSnapshot. Mirrors the PDF/HTML
  * structure and wording (title block, parties, sections, scope table, exclusions,
@@ -24,7 +25,7 @@ import {
   VerticalAlign,
   WidthType,
 } from "docx";
-import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
+import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
 import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
@@ -236,6 +237,7 @@ export async function renderDocumentDocx(s: DocumentSnapshot, o: DocxRenderOptio
     else out.push(para("[Photo not available]", { italics: true, color: MUTED, size: 17 }));
     out.push(para(photoMetaLine(p, nums.get(p.id)) + (p.annotated ? " · annotated" : ""), { size: 15, color: MUTED, after: 20 }));
     if (p.caption) out.push(para(p.caption, { size: 17, after: 20 }));
+    for (const line of legendLines(p.markup)) out.push(para(line, { size: 15, after: 10 }));
     if (p.confirmedDescription) out.push(para(p.confirmedDescription, { size: 16, color: MUTED, after: 20 }));
     return out;
   };
@@ -298,7 +300,8 @@ export async function renderDocumentDocx(s: DocumentSnapshot, o: DocxRenderOptio
       ),
     );
     const notes = [...p.assumptions];
-    if (p.validDays) notes.push(`Prepared for review; figures may need to be revisited after ${p.validDays} days.`);
+    const validity = pricingValidityNote(s.kind, p.validDays);
+    if (validity) notes.push(validity);
     if (p.notes) notes.push(p.notes);
     if (notes.length) body.push(subHeading("Calculation notes"), ...bullets(notes));
   };

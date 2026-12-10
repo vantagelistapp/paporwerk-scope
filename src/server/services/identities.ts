@@ -9,6 +9,7 @@ import { hashPassword } from "@/server/auth/crypto";
 import { rateLimit } from "@/server/auth/rate-limit";
 import { AppError, invalid, notFound } from "@/server/errors";
 import type { OAuthProfile, OAuthProviderId } from "@/server/auth/oauth/providers";
+import { encryptToken } from "@/server/integrations/crypto";
 import { createUserWithOrg, primaryOrgId } from "./accounts";
 import { createUserFromInvitation, previewInvitation } from "./team";
 
@@ -192,6 +193,25 @@ export async function linkingSession(userId: string | undefined, sessionId: stri
     .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId), gt(sessions.expiresAt, now)))
     .limit(1);
   return row ?? null;
+}
+
+/** AAD binding a stored revoke token to its identity (a ciphertext copied to another row won't decrypt). */
+export const revokeTokenAad = (provider: string, subject: string) => `identity:${provider}:${subject}`;
+
+/**
+ * After a successful Apple sign-in / connect: keep the newest refresh token (encrypted) on the
+ * identity so account deletion can revoke it at Apple. Best effort, never throws.
+ */
+export async function rememberRevokeToken(p: Pick<OAuthProfile, "provider" | "subject" | "refreshToken">) {
+  if (p.provider !== "apple" || !p.refreshToken) return;
+  try {
+    await db
+      .update(userIdentities)
+      .set({ revokeTokenEnc: encryptToken(p.refreshToken, revokeTokenAad(p.provider, p.subject)) })
+      .where(and(eq(userIdentities.provider, p.provider), eq(userIdentities.subject, p.subject)));
+  } catch (e) {
+    console.warn("[oauth] could not store the Apple revoke token", (e as Error).message);
+  }
 }
 
 export interface SignInMethods {

@@ -89,9 +89,29 @@ export const organizations = pgTable("organizations", {
   firstSubscribedAt: timestamp("first_subscribed_at", { withTimezone: true }),
   /** Last Checkout Session we created; expired before a new one is started so two checkouts can't both complete. */
   lastCheckoutSessionId: text("last_checkout_session_id"),
+  /* Invoicing (src/server/services/invoices.ts). */
+  /** Default payment terms for new invoices (PaymentTerms: due_on_receipt | net_7 | net_15 | net_30 | net_45 | net_60). */
+  invoiceDefaultTerms: text("invoice_default_terms").notNull().default("net_15"),
+  /** Default note printed on new invoices (e.g. "Thank you for your business. Checks payable to …"). */
+  invoiceNotes: text("invoice_notes"),
+  /** The contractor's own external payment page (any https URL), shown on invoices while online payments are off. */
+  paymentLinkUrl: text("payment_link_url"),
+  /** Stripe Connect (online invoice payments, src/server/payments): the contractor's connected account. */
+  stripeConnectAccountId: text("stripe_connect_account_id"),
+  /** none | pending | active | restricted — refreshed from Stripe (account.updated / return from onboarding). */
+  stripeConnectStatus: text("stripe_connect_status"),
+  stripeConnectChargesEnabled: boolean("stripe_connect_charges_enabled").notNull().default(false),
+  stripeConnectDetailsSubmitted: boolean("stripe_connect_details_submitted").notNull().default(false),
+  stripeConnectUpdatedAt: timestamp("stripe_connect_updated_at", { withTimezone: true }),
+  /**
+   * IANA time zone the schedule's days are computed in (src/lib/schedule/time.ts). Null until set:
+   * the first scheduled event saves the scheduler's browser zone; editable in More → Company.
+   * Null reads as America/New_York.
+   */
+  timeZone: text("time_zone"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId)]);
+}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId), uniqueIndex("organizations_stripe_connect_uq").on(t.stripeConnectAccountId)]);
 
 export const users = pgTable(
   "users",
@@ -200,6 +220,12 @@ export const userIdentities = pgTable(
     subject: text("subject").notNull(), // provider's stable `sub`
     email: text("email"), // email the provider reported at link time (may be an Apple private-relay address)
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    /**
+     * Sign in with Apple only: the latest refresh token, AES-256-GCM encrypted (integrations/crypto,
+     * AAD `identity:<provider>:<subject>`). Kept solely so account deletion can revoke the app's
+     * access at Apple (POST /auth/revoke), as App Review requires. Null for Google / older links.
+     */
+    revokeTokenEnc: text("revoke_token_enc"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("user_identities_provider_subject_uq").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
@@ -235,10 +261,17 @@ export const customers = pgTable(
     region: text("region"),
     postalCode: text("postal_code"),
     notes: text("notes"),
+    /** Accounting sync (e.g. QuickBooks Online): provider name + the provider's customer id. Written by the QuickBooks sync (src/server/integrations/quickbooks). */
+    externalProvider: text("external_provider"),
+    externalId: text("external_id"),
+    externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("customers_org_idx").on(t.orgId)],
+  (t) => [
+    index("customers_org_idx").on(t.orgId),
+    uniqueIndex("customers_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+  ],
 );
 
 export const properties = pgTable(
@@ -352,6 +385,7 @@ export const recordings = pgTable(
   (t) => [
     index("recordings_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("recordings_client_uq").on(t.orgId, t.clientId),
+    index("recordings_org_recorded_idx").on(t.orgId, t.recordedAt),
   ],
 );
 
@@ -389,6 +423,7 @@ export const transcripts = pgTable(
     index("transcripts_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("transcripts_client_uq").on(t.orgId, t.clientId),
     index("transcripts_recording_idx").on(t.recordingId),
+    index("transcripts_org_created_idx").on(t.orgId, t.createdAt),
   ],
 );
 
@@ -450,6 +485,8 @@ export const photos = pgTable(
   (t) => [
     index("photos_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("photos_client_uq").on(t.orgId, t.clientId),
+    // Business reports: captures per person over a date range.
+    index("photos_org_captured_idx").on(t.orgId, t.capturedAt),
   ],
 );
 
@@ -506,7 +543,7 @@ export const changeOrders = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number)],
+  (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number), index("change_orders_org_status_idx").on(t.orgId, t.status)],
 );
 
 /**
@@ -645,19 +682,21 @@ export const measurements = pgTable(
     areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
     scopeItemId: uuid("scope_item_id").references(() => scopeItems.id, { onDelete: "set null" }),
     observationId: uuid("observation_id").references(() => observations.id, { onDelete: "set null" }),
+    /** Photo this measurement was taken from (a dimension line drawn in photo markup). */
+    photoId: uuid("photo_id").references(() => photos.id, { onDelete: "set null" }),
     label: text("label").notNull(),
     value: qty("value").notNull(),
     unit: text("unit").notNull(),
     inputs: jsonb("inputs"), // MeasurementInputs — user-entered dimensions preserved verbatim
     formula: text("formula"), // e.g. "rect_area(length,width)"
-    source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist
+    source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist | photo
     status: text("status").notNull().default("confirmed"), // confirmed | approximate | needs_verification
     rawText: text("raw_text"),
     clientId: text("client_id"), // idempotency key from the offline capture queue
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId)],
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId), index("measurements_photo_idx").on(t.photoId), index("measurements_org_created_idx").on(t.orgId, t.createdAt)],
 );
 
 export const estimates = pgTable(
@@ -787,6 +826,18 @@ export const documents = pgTable(
     number: text("number").notNull(), // e.g. SOW-0007, unique per org
     title: text("title").notNull(),
     options: jsonb("options"), // DocumentOptions (organizeBy, includePricing, includePhotos...)
+    /**
+     * Estimates (kind "estimate"): the contractor's record of sending it and the client's answer when
+     * it was given outside the app (paper, phone, email). An e-signature on the approved revision also
+     * counts as acceptance (see src/lib/invoicing/estimate-status.ts). Null for other kinds.
+     */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    clientResponse: text("client_response"), // accepted | declined
+    clientResponseAt: timestamp("client_response_at", { withTimezone: true }),
+    clientResponseMethod: text("client_response_method"), // in_person | paper | email | phone | other
+    clientResponseNote: text("client_response_note"),
+    clientResponseBy: uuid("client_response_by").references(() => users.id, { onDelete: "set null" }),
+    clientResponseRevisionId: uuid("client_response_revision_id"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -794,6 +845,7 @@ export const documents = pgTable(
   (t) => [
     index("documents_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("documents_org_number_uq").on(t.orgId, t.number),
+    index("documents_org_kind_idx").on(t.orgId, t.kind),
   ],
 );
 
@@ -843,7 +895,7 @@ export const shareLinks = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("share_links_token_uq").on(t.tokenHash)],
+  (t) => [uniqueIndex("share_links_token_uq").on(t.tokenHash), index("share_links_revision_idx").on(t.revisionId)],
 );
 
 export const acknowledgments = pgTable(
@@ -926,6 +978,378 @@ export const signatureRequests = pgTable(
     // At most one open or completed signature per revision.
     uniqueIndex("signature_requests_revision_active_uq").on(t.revisionId).where(sql`status in ('pending', 'signed')`),
   ],
+);
+
+/* ───────────────────────────── Invoicing ───────────────────────────── */
+
+const externalRef = () => ({
+  /** Accounting sync (e.g. "quickbooks"): provider + the provider's id for this record. Written by the QuickBooks sync. */
+  externalProvider: text("external_provider"),
+  externalId: text("external_id"),
+  externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
+});
+
+/**
+ * Invoices. Numbered INV-0001 per org (org_counters key "invoice"). Lines/amounts are editable only
+ * while draft. Status: draft → sent → partially_paid → paid, or void; "overdue" is derived from dueDate.
+ * amountPaid / balanceDue are recomputed from invoice_payments (status "recorded") on every change.
+ * The public client link stores sha256("invoice:" + token) like share / signing links.
+ */
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    number: text("number").notNull(),
+    status: text("status").notNull().default("draft"), // draft | sent | partially_paid | paid | void
+    billingType: text("billing_type").notNull().default("lines"), // full | deposit | progress | lines
+    title: text("title"),
+    issueDate: date("issue_date").notNull(),
+    terms: text("terms").notNull().default("net_15"),
+    dueDate: date("due_date").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    /** Rate applied to taxable custom lines (contract-derived lines carry their share of the contract's tax). */
+    taxRatePct: pct("tax_rate_pct").notNull().default("0"),
+    subtotal: money("subtotal").notNull().default("0"),
+    taxTotal: money("tax_total").notNull().default("0"),
+    total: money("total").notNull().default("0"),
+    amountPaid: money("amount_paid").notNull().default("0"),
+    balanceDue: money("balance_due").notNull().default("0"),
+    billTo: jsonb("bill_to"), // InvoiceParty snapshot of the customer at creation (editable while draft)
+    notes: text("notes"),
+    /** How the invoice was derived: contract source, contract total, already invoiced, percent / amount. */
+    basis: jsonb("basis"),
+    /** Set when someone confirmed billing beyond the contract value (with the amount over). */
+    overContractAmount: money("over_contract_amount"),
+    overContractConfirmedAt: timestamp("over_contract_confirmed_at", { withTimezone: true }),
+    overContractConfirmedBy: uuid("over_contract_confirmed_by").references(() => users.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
+    voidReason: text("void_reason"),
+    publicTokenHash: text("public_token_hash"),
+    publicLinkCreatedAt: timestamp("public_link_created_at", { withTimezone: true }),
+    publicLinkRevokedAt: timestamp("public_link_revoked_at", { withTimezone: true }),
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    /** Last Stripe Checkout Session started from the public page (online payments). */
+    lastCheckoutSessionId: text("last_checkout_session_id"),
+    ...externalRef(),
+    /** QuickBooks-style optimistic-concurrency token of the external record. */
+    externalSyncToken: text("external_sync_token"),
+    /** sha256 of the last payload pushed to the accounting system (skip no-op updates). */
+    externalSyncHash: text("external_sync_hash"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("invoices_org_number_uq").on(t.orgId, t.number),
+    uniqueIndex("invoices_token_uq").on(t.publicTokenHash),
+    uniqueIndex("invoices_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+    index("invoices_org_status_idx").on(t.orgId, t.status, t.dueDate),
+    index("invoices_project_idx").on(t.orgId, t.projectId),
+    index("invoices_org_issue_idx").on(t.orgId, t.issueDate),
+  ],
+);
+
+/**
+ * Invoice lines. amount = round2(quantity × unitPrice) (may be negative: "less previously invoiced").
+ * taxAmount is the line's tax: a contract-derived line carries its exact share of the contract's tax;
+ * a custom taxable line gets round2(amount × invoice.taxRatePct). sourceType/sourceId record what the
+ * line bills (contract, baseline_item, change_order, estimate_line, previous) for double-billing checks.
+ */
+export const invoiceLines = pgTable(
+  "invoice_lines",
+  {
+    id: id(),
+    orgId: orgRef(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    kind: text("kind").notNull().default("custom"), // contract | change_order | item | deposit | progress | previous | custom
+    description: text("description").notNull(),
+    detail: text("detail"),
+    quantity: qty("quantity").notNull().default("1"),
+    unit: text("unit"),
+    unitPrice: money("unit_price").notNull().default("0"),
+    amount: money("amount").notNull().default("0"),
+    taxable: boolean("taxable").notNull().default(false),
+    taxAmount: money("tax_amount").notNull().default("0"),
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    /** Accounting sync line id (e.g. QuickBooks Line.Id). */
+    externalLineId: text("external_line_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("invoice_lines_invoice_idx").on(t.invoiceId, t.sortOrder), index("invoice_lines_source_idx").on(t.orgId, t.sourceType, t.sourceId)],
+);
+
+/**
+ * Payments against an invoice. Manual (cash, check, ACH/bank, card, other) or online (Stripe Checkout
+ * on the contractor's connected account). Removal is soft (status "removed" + who/why) so the audit
+ * trail stays complete; only "recorded" payments count toward amountPaid.
+ */
+export const invoicePayments = pgTable(
+  "invoice_payments",
+  {
+    id: id(),
+    orgId: orgRef(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    method: text("method").notNull(), // cash | check | ach | card | other | stripe
+    receivedOn: date("received_on").notNull(),
+    reference: text("reference"), // check number, transfer reference…
+    note: text("note"),
+    source: text("source").notNull().default("manual"), // manual | stripe
+    status: text("status").notNull().default("recorded"), // recorded | removed
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id, { onDelete: "set null" }),
+    removeReason: text("remove_reason"),
+    stripeCheckoutSessionId: text("stripe_checkout_session_id"),
+    stripePaymentIntentId: text("stripe_payment_intent_id"),
+    stripeEventId: text("stripe_event_id"),
+    ...externalRef(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("invoice_payments_invoice_idx").on(t.invoiceId, t.createdAt),
+    index("invoice_payments_org_received_idx").on(t.orgId, t.receivedOn),
+    uniqueIndex("invoice_payments_checkout_uq").on(t.stripeCheckoutSessionId),
+    uniqueIndex("invoice_payments_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+  ],
+);
+
+/** Stripe Connect webhook events already applied (idempotency for /api/payments/webhook). */
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: text("id").primaryKey(), // Stripe event id (evt_…)
+    type: text("type").notNull(),
+    account: text("account"), // connected account id (acct_…)
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "set null" }),
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+    outcome: text("outcome").notNull().default("applied"), // applied | ignored
+    stripeCreatedAt: timestamp("stripe_created_at", { withTimezone: true }),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("payment_events_org_idx").on(t.orgId, t.processedAt)],
+);
+
+/* ───────────────────────────── Scheduling ───────────────────────────── */
+
+/**
+ * Calendar events: site visits, work days, inspections, estimate appointments, meetings
+ * (src/server/services/schedule.ts). Instants are UTC; days are computed in the org's time zone.
+ * All-day events span local midnight → local midnight (end exclusive). `sequence` increments on
+ * every time / status change (iCalendar SEQUENCE, so subscribed calendars replace the old copy).
+ * Reminders: `reminderAt` = start − reminderMinutes; `reminderSentAt` is set in the same
+ * transaction as the reminder notifications (never sent twice); a reschedule clears it.
+ * `seriesId` groups events created together by "repeat on the next N workdays".
+ */
+export const scheduleEvents = pgTable(
+  "schedule_events",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    type: text("type").notNull().default("site_visit"), // EventType
+    title: text("title").notNull(),
+    notes: text("notes"),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    allDay: boolean("all_day").notNull().default(false),
+    location: text("location"),
+    status: text("status").notNull().default("scheduled"), // scheduled | completed | cancelled
+    reminderMinutes: integer("reminder_minutes"),
+    reminderAt: timestamp("reminder_at", { withTimezone: true }),
+    reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
+    sequence: integer("sequence").notNull().default(0),
+    seriesId: uuid("series_id"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    completedBy: uuid("completed_by").references(() => users.id, { onDelete: "set null" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("schedule_events_org_time_idx").on(t.orgId, t.startsAt),
+    index("schedule_events_project_idx").on(t.orgId, t.projectId, t.startsAt),
+    index("schedule_events_reminder_idx").on(t.reminderAt).where(sql`reminder_sent_at is null and status = 'scheduled'`),
+  ],
+);
+
+/** Crew on an event (event × user). Tenant-scoped; visibility follows the event. */
+export const scheduleEventAssignees = pgTable(
+  "schedule_event_assignees",
+  {
+    id: id(),
+    orgId: orgRef(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => scheduleEvents.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("schedule_event_assignees_uq").on(t.eventId, t.userId), index("schedule_event_assignees_user_idx").on(t.orgId, t.userId)],
+);
+
+/**
+ * Per-user mapping of an event to a copy in an external calendar (Google Calendar push sync,
+ * src/server/integrations/google). One row per (event, user, provider) so each crew member's own
+ * calendar can hold the event; etag is sent as If-Match on updates.
+ */
+export const scheduleEventSync = pgTable(
+  "schedule_event_sync",
+  {
+    id: id(),
+    orgId: orgRef(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => scheduleEvents.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    externalProvider: text("external_provider").notNull(), // google | microsoft
+    externalCalendarId: text("external_calendar_id"),
+    externalId: text("external_id").notNull(),
+    externalEtag: text("external_etag"),
+    externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
+    /** The event's `sequence` last pushed (detects local changes not yet synced). */
+    syncedSequence: integer("synced_sequence"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("schedule_event_sync_uq").on(t.eventId, t.userId, t.externalProvider),
+    uniqueIndex("schedule_event_sync_external_uq").on(t.userId, t.externalProvider, t.externalId),
+  ],
+);
+
+/**
+ * Private iCalendar subscription feeds (/api/calendar/<token>.ics). The raw token is shown once;
+ * only sha256("calendar:"+token) is stored. One active feed per user per org (regenerate revokes
+ * the previous one). scope: "mine" (events I'm assigned to) | "all" (every event I can see; office roles).
+ */
+export const calendarFeeds = pgTable(
+  "calendar_feeds",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    scope: text("scope").notNull().default("mine"),
+    lastAccessedAt: timestamp("last_accessed_at", { withTimezone: true }),
+    accessCount: integer("access_count").notNull().default(0),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("calendar_feeds_token_uq").on(t.tokenHash), uniqueIndex("calendar_feeds_active_uq").on(t.orgId, t.userId).where(sql`revoked_at is null`)],
+);
+
+/**
+ * In-app notifications (src/server/services/notifications.ts). The row IS the in-app delivery;
+ * other channels (push, later) are plugged into notify(). `dedupeKey` makes a notification
+ * idempotent per user (e.g. one reminder per event start time).
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // schedule.assigned | schedule.unassigned | schedule.changed | schedule.cancelled | schedule.reminder | …
+    title: text("title").notNull(),
+    body: text("body"),
+    link: text("link"), // in-app path (/app/…)
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    dedupeKey: text("dedupe_key"),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("notifications_user_idx").on(t.userId, t.orgId, t.createdAt),
+    index("notifications_unread_idx").on(t.userId, t.orgId).where(sql`read_at is null`),
+    uniqueIndex("notifications_dedupe_uq").on(t.userId, t.dedupeKey).where(sql`dedupe_key is not null`),
+  ],
+);
+
+/**
+ * Push devices (src/server/services/push.ts): one row per device token / Web Push subscription,
+ * owned by the (org, user) that was signed in when it registered. `token` is the FCM registration
+ * token (android), the APNs device token in hex (ios) or the Web Push endpoint URL (web; its
+ * p256dh/auth keys in `webKeys`). A token is globally unique: registering it again (another user
+ * signs in on the same phone) moves it to the new owner. `disabledAt` is set when the user turns
+ * push off on that device, signs out, or the provider reports the token invalid (never re-used
+ * until the device registers again).
+ */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(), // ios | android | web
+    token: text("token").notNull(),
+    webKeys: jsonb("web_keys").$type<{ p256dh: string; auth: string } | null>(),
+    /** Native app version (e.g. "1.0.0 (12)") or null for the browser. */
+    appVersion: text("app_version"),
+    /** Short human label: "iPhone", "Android", "Chrome on Mac"… */
+    label: text("label"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    failureCount: integer("failure_count").notNull().default(0),
+    lastError: text("last_error"),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    disabledReason: text("disabled_reason"), // user | signed_out | invalid_token | rotated | removed (left the team)
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("push_devices_token_uq").on(t.platform, t.token),
+    index("push_devices_user_idx").on(t.orgId, t.userId).where(sql`disabled_at is null`),
+  ],
+);
+
+/**
+ * Per-person notification preferences in one org: `prefs` maps a category
+ * (src/lib/notifications/categories.ts) to { inApp, push }. Missing categories use the defaults.
+ */
+export const notificationPreferences = pgTable(
+  "notification_preferences",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    prefs: jsonb("prefs").$type<Record<string, { inApp?: boolean; push?: boolean }>>().notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("notification_preferences_uq").on(t.orgId, t.userId)],
 );
 
 /* ───────────────────────────── Platform ───────────────────────────── */
@@ -1025,6 +1449,86 @@ export const jobs = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("jobs_ready_idx").on(t.status, t.runAt)],
+);
+
+/* ───────────────────────────── Integrations ───────────────────────────── */
+
+/**
+ * Connections to outside services (src/server/integrations). QuickBooks Online is org-level
+ * (user_id null, one per org); Google Calendar is per person (one per org × user). OAuth tokens are
+ * stored ONLY encrypted (AES-256-GCM, src/server/integrations/crypto.ts; `key_id` names the key that
+ * encrypted them). Disconnecting revokes the tokens at the provider and clears them here; the row
+ * stays (status "disconnected") so history and mappings survive a reconnect.
+ * status: connected | needs_reauth (refresh token rejected) | disconnected.
+ */
+export const integrationConnections = pgTable(
+  "integration_connections",
+  {
+    id: id(),
+    orgId: orgRef(),
+    provider: text("provider").notNull(), // quickbooks | google_calendar
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("connected"),
+    /** QuickBooks realmId (company id) / Google account subject. */
+    externalAccountId: text("external_account_id"),
+    /** QuickBooks company name / Google account email (shown as "Connected as …"). */
+    externalAccountName: text("external_account_name"),
+    /** sandbox | production (QuickBooks); null for Google. */
+    environment: text("environment"),
+    scopes: text("scopes"),
+    accessTokenEnc: text("access_token_enc"),
+    refreshTokenEnc: text("refresh_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    tokenRefreshedAt: timestamp("token_refreshed_at", { withTimezone: true }),
+    keyId: text("key_id"),
+    /** Provider settings: QuickBooks { itemId, itemName, incomeAccountName, taxMode, country, autoSync }, Google { calendarId, calendarName, timeZone }. */
+    settings: jsonb("settings").notNull().default({}),
+    connectedBy: uuid("connected_by").references(() => users.id, { onDelete: "set null" }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    disconnectedAt: timestamp("disconnected_at", { withTimezone: true }),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("integration_connections_org_uq").on(t.orgId, t.provider).where(sql`user_id is null`),
+    uniqueIndex("integration_connections_user_uq").on(t.orgId, t.provider, t.userId).where(sql`user_id is not null`),
+    index("integration_connections_provider_idx").on(t.provider, t.status),
+  ],
+);
+
+/**
+ * One row per sync attempt of one record (shown on the Integrations screen and the invoice badge).
+ * direction is always "push" today (Paporwerk → provider). status: pending | success | warning |
+ * retrying | failed | skipped. entity_type: customer | invoice | payment | event | calendar | connection.
+ */
+export const integrationSyncLog = pgTable(
+  "integration_sync_log",
+  {
+    id: id(),
+    orgId: orgRef(),
+    connectionId: uuid("connection_id").references(() => integrationConnections.id, { onDelete: "set null" }),
+    provider: text("provider").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id"),
+    /** Human label at the time (e.g. "INV-0007", event title). */
+    entityLabel: text("entity_label"),
+    direction: text("direction").notNull().default("push"),
+    action: text("action"), // create | update | void | delete | match | backfill | refresh
+    status: text("status").notNull().default("pending"),
+    attempt: integer("attempt").notNull().default(1),
+    error: text("error"),
+    externalId: text("external_id"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("integration_sync_log_org_idx").on(t.orgId, t.provider, t.createdAt), index("integration_sync_log_entity_idx").on(t.orgId, t.entityType, t.entityId, t.createdAt)],
 );
 
 /** Fixed-window rate-limit counters (shared across instances, survive restarts). */

@@ -173,7 +173,7 @@ export const DOCUMENT_KIND_META: Record<DocumentKind, { label: string; prefix: s
   progress_report: { label: "Progress Report", prefix: "PR" },
   before_after: { label: "Before & After Report", prefix: "BA" },
   photo_package: { label: "Photo Documentation Package", prefix: "PDP" },
-  estimate: { label: "Preliminary Estimate", prefix: "EST" },
+  estimate: { label: "Estimate", prefix: "EST" },
 };
 
 export const ORGANIZE_BY = ["area", "trade", "sequence"] as const;

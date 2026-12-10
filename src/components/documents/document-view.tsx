@@ -4,7 +4,8 @@
  * pre-signed media URLs), so it always matches the PDF of the same revision.
  */
 import type { ReactNode } from "react";
-import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
+import { legendLines } from "@/components/photos/annotation-geometry";
+import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
 import { cn } from "@/components/ui/cn";
 import paper from "./paper.module.css";
 import {
@@ -351,7 +352,7 @@ export function DocumentView({
         </dl>
         <div>
           <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)]">Calculation notes</h3>
-          <Bullets items={[...p.assumptions, ...(p.validDays ? [`Prepared for review; figures may need to be revisited after ${p.validDays} days.`] : []), ...(p.notes ? [p.notes] : [])]} />
+          <Bullets items={[...p.assumptions, ...(pricingValidityNote(s.kind, p.validDays) ? [pricingValidityNote(s.kind, p.validDays)!] : []), ...(p.notes ? [p.notes] : [])]} />
         </div>
       </div>
     );
@@ -374,6 +375,13 @@ export function DocumentView({
         <figcaption className="mt-1.5 space-y-0.5">
           <p className="text-xs text-muted">{photoMetaLine(p, nums.get(p.id))}</p>
           {p.caption ? <p className="text-sm">{p.caption}</p> : null}
+          {legendLines(p.markup).length ? (
+            <ul className="text-xs text-text" data-testid="doc-markup-legend">
+              {legendLines(p.markup).map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          ) : null}
           {p.confirmedDescription ? (
             <p className="text-xs text-muted">
               <span className="font-medium">AI-assisted description (confirmed): </span>

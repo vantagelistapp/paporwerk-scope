@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Folder, FileText, LayoutGrid, Plus, UsersRound, Bell } from "lucide-react";
+import { Home, Folder, FileText, LayoutGrid, Plus, Receipt, UsersRound, Bell, CalendarDays, Activity, BarChart3 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Logo } from "@/components/brand/logo";
+import { CountBadge, useUnreadCount } from "@/components/schedule/notification-bell";
 
 const items = [
   { href: "/app", label: "Home", icon: Home, exact: true },
@@ -23,11 +24,11 @@ function isActive(path: string, href: string, exact?: boolean) {
  * mockup with their own back/close bar, so the tab bar only shows on the top-level screens.
  */
 export function hidesBottomNav(path: string) {
-  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || path.startsWith("/app/capture");
+  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || /^\/app\/invoices\/[^/]+/.test(path) || /^\/app\/schedule\/[^/]+/.test(path) || path.startsWith("/app/notifications") || path.startsWith("/app/capture") || path.startsWith("/app/more/account/delete");
 }
 
-/** Field techs have no Reports (documents carry prices): that tab becomes Activity. */
-const fieldItems = items.map((i) => (i.href === "/app/documents" ? { href: "/app/activity", label: "Activity", icon: Bell } : i));
+/** Field techs have no Reports (documents carry prices): that tab becomes their Schedule. */
+const fieldItems = items.map((i) => (i.href === "/app/documents" ? { href: "/app/schedule", label: "Schedule", icon: CalendarDays } : i));
 
 export function BottomNav({ showReports = true }: { showReports?: boolean }) {
   const path = usePathname();
@@ -63,15 +64,20 @@ export function BottomNav({ showReports = true }: { showReports?: boolean }) {
 }
 
 const sideExtra = [
+  { href: "/app/schedule", label: "Schedule", icon: CalendarDays },
+  { href: "/app/invoices", label: "Invoices", icon: Receipt },
+  { href: "/app/reports", label: "Business reports", icon: BarChart3 },
   { href: "/app/properties", label: "Clients & Sites", icon: UsersRound },
-  { href: "/app/activity", label: "Activity", icon: Bell },
+  { href: "/app/activity", label: "Activity", icon: Activity },
+  { href: "/app/notifications", label: "Notifications", icon: Bell, badge: true },
 ];
 
 /** Desktop sidebar: dark surface, glowing cyan Capture button, brand-tinted active row. */
-export function SideNav({ orgName, userName, showReports = true }: { orgName: string; userName: string; showReports?: boolean }) {
+export function SideNav({ orgName, userName, showReports = true, showBusinessReports = false }: { orgName: string; userName: string; showReports?: boolean; showBusinessReports?: boolean }) {
   const path = usePathname();
+  const unread = useUnreadCount();
   const links = [...items.filter((i) => !("capture" in i)).slice(0, 3), ...sideExtra, items[4]].filter(
-    (i) => showReports || (i.href !== "/app/documents" && i.href !== "/app/properties"),
+    (i) => (showReports || (i.href !== "/app/documents" && i.href !== "/app/properties" && i.href !== "/app/invoices")) && (showBusinessReports || i.href !== "/app/reports"),
   );
   return (
     <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-surface/60 lg:flex">
@@ -95,7 +101,8 @@ export function SideNav({ orgName, userName, showReports = true }: { orgName: st
                 active ? "bg-brand-soft text-brand before:absolute before:inset-y-2.5 before:-left-3 before:w-1 before:rounded-r-full before:bg-brand" : "text-muted hover:bg-surface-2 hover:text-text",
               )}
             >
-              <Icon className="size-5" strokeWidth={active ? 2.3 : 2} /> {it.label}
+              <Icon className="size-5" strokeWidth={active ? 2.3 : 2} /> <span className="flex-1">{it.label}</span>
+              {"badge" in it && it.badge ? <CountBadge n={unread} /> : null}
             </Link>
           );
         })}

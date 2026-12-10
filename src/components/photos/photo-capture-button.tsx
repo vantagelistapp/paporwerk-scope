@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, CloudOff, Copy, ImagePlus, Loader2, TriangleAlert, X } from "lucide-react";
+import Link from "next/link";
+import { Camera, CheckCircle2, CloudOff, Copy, ImagePlus, Loader2, PenLine, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { buttonClass } from "@/components/ui/button";
 import { newClientId, uploadPhoto, type PhotoUploadResult } from "./upload-client";
@@ -27,6 +28,7 @@ interface Item {
   state: "uploading" | "done" | "queued" | "error";
   message?: string;
   duplicate?: "exact" | "near" | null;
+  photoId?: string;
 }
 
 const CONCURRENCY = 2;
@@ -76,6 +78,7 @@ export function PhotoCaptureButton({ projectId, areaId, walkthroughId, observati
             uploadedIds.push(r.photo.id);
             patch(b.key, {
               state: "done",
+              photoId: r.photo.id,
               progress: 1,
               duplicate: r.duplicate,
               message: r.duplicate === "exact" ? "Already in this project — kept the existing photo" : r.duplicate === "near" ? "Looks like a near-duplicate of another photo" : "Uploaded",
@@ -164,6 +167,11 @@ export function PhotoCaptureButton({ projectId, areaId, walkthroughId, observati
                     <p className={cn("mt-0.5 text-xs", i.state === "error" ? "text-danger" : i.state === "queued" || i.duplicate ? "text-warning" : "text-muted")}>{i.message}</p>
                   )}
                 </div>
+                {i.state === "done" && i.photoId ? (
+                  <Link href={`/app/projects/${projectId}/photos/${i.photoId}/annotate?from=photos`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-surface-2 px-3 text-sm font-medium text-text hover:bg-surface-3" data-testid="upload-markup">
+                    <PenLine className="size-4" /> Mark up
+                  </Link>
+                ) : null}
                 <div className="shrink-0 text-muted [&>svg]:size-5">
                   {i.state === "uploading" ? (
                     <Loader2 className="animate-spin" aria-label="Uploading" />

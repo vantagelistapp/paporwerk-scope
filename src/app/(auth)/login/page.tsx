@@ -3,12 +3,12 @@ import Link from "next/link";
 import { LoginForm } from "./form";
 import { AuthHero } from "../auth-hero";
 import { OAuthButtons, OAuthErrorBanner } from "@/components/auth/oauth-buttons";
-import { configuredProviders } from "@/server/auth/oauth/providers";
+import { signInProviders } from "@/server/native/request";
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string; provider?: string; reset?: string }> }) {
   const { next, error, provider, reset } = await searchParams;
-  const providers = configuredProviders();
+  const providers = await signInProviders();
   return (
     <div className="flex flex-1 flex-col px-5 pb-10">
       <AuthHero />

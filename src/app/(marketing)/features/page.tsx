@@ -41,7 +41,7 @@ const AREAS: Area[] = [
     lead: "Photos are evidence, so Scope treats them that way.",
     points: [
       "Capture straight from the phone camera or upload from your library.",
-      "Annotate with arrows, circles and labels — stored as a separate layer, never burned into the original.",
+      "Mark up photos with arrows, circles, dimension lines, numbered pins and freehand notes — kept as a separate layer, never burned into the original.",
       "Tag photos as before, during, after or general, and pair them for before/after reports.",
       "Originals preserved byte-for-byte; AI-suggested captions are marked as suggestions until you confirm them.",
       "Link any photo to one or more scope items so it travels with them into documents.",

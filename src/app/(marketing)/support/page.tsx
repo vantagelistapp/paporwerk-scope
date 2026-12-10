@@ -28,7 +28,7 @@ export default function SupportPage() {
                 <a href={`mailto:${email}`} className="mt-4 inline-flex min-h-11 items-center font-medium text-brand underline underline-offset-2">{email}</a>
               </>
             ) : (
-              <p className="mt-2 leading-relaxed text-muted">Support contact coming soon — existing users can use the in-app Support link.</p>
+              <p className="mt-2 leading-relaxed text-muted">Signed-in users: ask your company&apos;s owner or admin first; they can manage the team, reset passwords and change settings. Answers to most questions are in the FAQ.</p>
             )}
           </li>
           <li className="rounded-2xl border border-border bg-surface p-6">
@@ -46,7 +46,7 @@ export default function SupportPage() {
           <li className="rounded-2xl border border-border bg-surface p-6">
             <ShieldAlert className="size-5 text-brand" aria-hidden />
             <h2 className="mt-4 text-lg font-semibold">Privacy, data & security</h2>
-            <p className="mt-2 leading-relaxed text-muted">For data export, deletion requests, or to report a security concern, use the same support channel and mark the subject “Privacy” or “Security”. You can export your own data at any time from More → Export.</p>
+            <p className="mt-2 leading-relaxed text-muted">For data requests or to report a security concern, use the same support channel and mark the subject “Privacy” or “Security”. You can export your own data at any time from More → Export, and delete your account yourself under More → Account (<Link href="/account-deletion" className="font-medium text-brand underline underline-offset-2">how</Link>).</p>
             <Link href="/privacy" className="mt-4 inline-flex min-h-11 items-center font-medium text-brand underline underline-offset-2">Privacy policy</Link>
           </li>
         </ul>

@@ -807,7 +807,7 @@ export async function addBaselineChanges(ctx: OrgContext, coId: string, input: z
         status: "proposed", origin: "manual", sourceItemId: b.id, sortOrder: sort++, userConfirmedAt: new Date(), createdBy: ctx.userId, updatedBy: ctx.userId,
       } satisfies Partial<typeof scopeItems.$inferInsert>;
       if (c.action === "remove") {
-        if (e.quantity !== null && !dec(e.quantity).isPositive()) throw invalid(`“${b.proposedAction}” has no remaining contract quantity to remove.`);
+        if (e.quantity !== null && !dec(e.quantity).greaterThan(0)) throw invalid(`“${b.proposedAction}” has no remaining contract quantity to remove.`);
         rows.push({
           ...common, coChange: "remove", isCredit: true, proposedAction: `Remove from contract: ${b.proposedAction}`,
           quantity: e.quantity, quantityStatus: e.quantity === null ? "missing" : "confirmed", baselineQuantity: e.quantity,

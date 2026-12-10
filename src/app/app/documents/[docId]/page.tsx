@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronDown, Download, FileSignature, FileSpreadsheet, FileText, History, Info, MessageSquareText, Printer, Share2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, FileSignature, FileSpreadsheet, FileText, History, Info, MessageSquareText, Printer, Receipt, Share2, Upload } from "lucide-react";
+import { getEstimateView } from "@/server/services/estimate-flow";
+import { EstimateStatusBadge } from "@/components/invoices/status-badge";
+import { EstimateResponseControls } from "@/components/invoices/estimate-response";
+import { RESPONSE_METHOD_LABELS, type ResponseMethod } from "@/lib/invoicing/estimate-status";
+import { clearEstimateResponseAction, markEstimateSentAction, recordEstimateResponseAction } from "@/app/app/invoices/actions";
 import { LinkButton, cn } from "@/components/ui";
 import { DocumentView } from "@/components/documents/document-view";
 import { RevisionStatusBadge } from "@/components/documents/document-list";
@@ -10,7 +15,7 @@ import { PdfPager } from "@/components/documents/pdf-pager";
 import { ScreenBar } from "@/components/documents/screen-bar";
 import { fmtDate, fmtDateTime } from "@/components/documents/format";
 import { requirePermission } from "@/server/auth/session";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { approvalWarnings, getDocument, getRevision, signSnapshotMedia } from "@/server/services/documents";
 import { listAcknowledgments, listShareLinks } from "@/server/services/sharing";
@@ -79,7 +84,12 @@ export default async function DocumentPage({ params, searchParams }: { params: P
   }
   const { document, project, revisions } = data;
   const { revision, snapshot } = sel;
-  const [links, acks, sigs] = await Promise.all([listShareLinks(ctx, docId), listAcknowledgments(ctx, docId), listSignatureRequests(ctx, { documentId: docId })]);
+  const [links, acks, sigs, estimate] = await Promise.all([
+    listShareLinks(ctx, docId),
+    listAcknowledgments(ctx, docId),
+    listSignatureRequests(ctx, { documentId: docId }),
+    document.kind === "estimate" && can(ctx, "invoices.view") ? getEstimateView(ctx, docId) : Promise.resolve(null),
+  ]);
   const media = signSnapshotMedia(snapshot, ctx.orgId);
   const editor = canEdit(ctx);
   const latest = revisions[0];
@@ -201,6 +211,45 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                   {omitted} AI photo description{omitted === 1 ? " was" : "s were"} left out because {omitted === 1 ? "it hasn't" : "they haven't"} been confirmed.
                 </p>
               ) : null}
+            </Panel>
+          ) : null}
+
+          {estimate ? (
+            <Panel
+              icon={<Receipt />}
+              title="Estimate status"
+              description={
+                estimate.state.status === "accepted"
+                  ? `Accepted${estimate.state.respondedAt ? ` ${fmtDate(estimate.state.respondedAt.toISOString())}` : ""}${estimate.state.responseMethod ? ` · ${RESPONSE_METHOD_LABELS[estimate.state.responseMethod as ResponseMethod | "signature"] ?? estimate.state.responseMethod}` : ""}. You can invoice against it.`
+                  : estimate.state.status === "declined"
+                    ? "The client declined this estimate."
+                    : estimate.state.status === "expired"
+                      ? `Expired${estimate.state.validUntil ? ` ${fmtDate(estimate.state.validUntil.toISOString())}` : ""}. Regenerate it to send a fresh revision.`
+                      : estimate.state.status === "sent"
+                        ? `Sent${estimate.state.issuedAt ? ` ${fmtDate(estimate.state.issuedAt.toISOString())}` : ""}${estimate.state.validUntil ? ` · valid until ${fmtDate(estimate.state.validUntil.toISOString())}` : ""}. Request an e-signature below, or record the client's answer.`
+                        : estimate.approved
+                          ? "Approved and ready. Send it: share a link or request an e-signature below, or mark it sent if you delivered the PDF yourself."
+                          : "Approve this estimate first, then send it to the client."
+              }
+            >
+              <div className="space-y-3" data-testid="estimate-status-panel">
+                <EstimateStatusBadge status={estimate.state.status} ready={estimate.state.readyToSend} />
+                {can(ctx, "documents.approve") && estimate.state.responseMethod !== "signature" && (!(estimate.state.status === "accepted" || estimate.state.status === "declined") || estimate.document.clientResponse) ? (
+                  <EstimateResponseControls
+                    projectId={project.id}
+                    documentId={docId}
+                    status={estimate.state.status}
+                    approved={!!estimate.approved}
+                    signed={false}
+                    manual={!!estimate.document.clientResponse}
+                    issued={!!estimate.state.issuedAt}
+                    actions={{ markSent: markEstimateSentAction, record: recordEstimateResponseAction, clear: clearEstimateResponseAction }}
+                  />
+                ) : null}
+                <Link href={`/app/projects/${project.id}/invoices`} className="flex min-h-11 items-center gap-2 text-sm font-medium text-brand" data-testid="estimate-to-invoices">
+                  {estimate.state.status === "accepted" ? "Create an invoice" : "Estimates & invoices"} <ChevronRight className="size-4" />
+                </Link>
+              </div>
             </Panel>
           ) : null}
 
