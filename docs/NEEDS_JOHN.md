@@ -1,5 +1,16 @@
 # What needs John (six-feature build, Dec 2026)
 
+## Photo markup
+- **Nothing to buy or switch on.** Markup is rendered on the server with sharp; the Geist font ships in `node_modules/geist` and is wired to the renderer automatically, so labels also render on the slim Docker image (which has no system fonts).
+- Real-device checks: pinch-zoom / two-finger pan and drawing on a real iPhone and Android phone (tests simulate touch pointers); Apple Pencil on iPad.
+- Decisions made on your behalf (say "fine" or change):
+  - **Field techs can mark up any photo on projects they're assigned to** (not only their own), but can't change or remove markup someone else saved. Office roles can edit any markup.
+  - **Dimension lengths are always typed** (feet + inches with 1/8" fractions, or a decimal value in ft / in / m / cm / mm) or picked from an existing project measurement. Nothing is estimated from the photo.
+  - "Save as measurement" stores feet + inches as **linear feet** (exact decimal, e.g. 12' 4 1/2" → 12.375 LF) with the typed text kept; decimal entries keep their unit (in, m, cm, mm). The measurement is tagged with the photo's area and links back to the photo.
+  - Pins are numbered **in the order they were placed** (deleting pin 2 renumbers 3 → 2). Only pins with a note appear in the legend under the photo; dimension labels are listed there too.
+  - Documents keep the "ANNOTATED" badge on marked-up photos (the evidence note says photos are unaltered unless marked).
+  - Unsaved markup is kept on the device (local storage) until saved or discarded.
+
 ## Scheduling
 - **Nothing to buy or switch on.** Calendar subscriptions use a free private iCal link (Google / Apple / Outlook). Google Calendar two-way sync is not built; the `schedule_event_sync` table is ready for it (would need a Google Cloud OAuth app with the Calendar scope + Google's verification).
 - **Run the worker** (`npm run worker`, already a Railway service if you set one up) so reminders go out on time. Without it, reminders still go out, but only when someone is using the app (checked at most once a minute). Alternative: a Railway cron calling `npm run reminders` every minute.

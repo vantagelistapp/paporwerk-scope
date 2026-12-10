@@ -15,6 +15,7 @@
 import { z } from "zod";
 import type { DocumentKind, OrganizeBy, PhotoPhase, ProjectMode, QuantityStatus } from "./domain";
 import { DOCUMENT_KINDS, ORGANIZE_BY } from "./domain";
+import type { MarkupLegend } from "./annotation";
 
 export const DOCUMENT_SNAPSHOT_VERSION = "1.0.0";
 
@@ -137,6 +138,8 @@ export interface SnapshotPhoto {
   key: string;
   thumbKey: string;
   annotated: boolean;
+  /** Numbered pin notes + dimension labels of the markup (absent in snapshots made before Dec 2026). */
+  markup?: MarkupLegend | null;
   caption: string | null;
   /** Only present when aiDescriptionStatus === "confirmed". */
   confirmedDescription: string | null;

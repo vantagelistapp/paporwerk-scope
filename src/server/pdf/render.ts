@@ -1,5 +1,5 @@
 import "server-only";
-import { existsSync } from "node:fs";
+import { legendLines } from "@/components/photos/annotation-geometry";
 import path from "node:path";
 import PDFDocument from "pdfkit";
 import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
@@ -18,6 +18,7 @@ import {
   scopeItemMetaLine,
 } from "@/components/documents/format";
 import { LOGO, MARK, type PdfImages } from "./images";
+import { geistDir } from "@/server/media/fonts";
 
 /**
  * Server-side PDF renderer for a frozen DocumentSnapshot (pdfkit, US Letter).
@@ -71,14 +72,7 @@ const C = {
   accent: "#D9822B",
 };
 
-const FONT_DIR_CANDIDATES = [
-  path.join(process.cwd(), "node_modules", "geist", "dist", "fonts", "geist-sans"),
-  path.join(__dirname, "..", "..", "..", "node_modules", "geist", "dist", "fonts", "geist-sans"),
-];
-export function geistDir(): string | null {
-  for (const d of FONT_DIR_CANDIDATES) if (existsSync(path.join(d, "Geist-Regular.ttf"))) return d;
-  return null;
-}
+export { geistDir };
 
 /** WinAnsi-safe text for the built-in Helvetica fallback. */
 export function winAnsi(s: string): string {
@@ -325,6 +319,7 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
     if (!p) return [{ text: "Photo not available", size: 8, color: C.subtle }];
     const runs: Run[] = [{ text: photoMetaLine(p, nums.get(p.id)), font: "m", size: 7.5, color: C.muted }];
     if (p.caption) runs.push({ text: p.caption, size: 8.5, gapBefore: 2 });
+    for (const line of legendLines(p.markup)) runs.push({ text: line, size: 7.5, gapBefore: 1.5 });
     if (p.confirmedDescription) runs.push({ label: "AI-assisted description (confirmed): ", text: p.confirmedDescription, size: 7.5, color: C.muted, gapBefore: 2 });
     return runs;
   };

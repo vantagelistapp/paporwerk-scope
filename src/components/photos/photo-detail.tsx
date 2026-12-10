@@ -16,6 +16,7 @@ import {
 } from "@/app/app/projects/[id]/photos/actions";
 import type { ActionResult } from "@/server/action";
 import { PHASE_LABELS, PHASE_TONES, formatBytes } from "./photo-labels";
+import type { MarkupLegend } from "@/lib/contracts/annotation";
 
 export interface PhotoDetailData {
   projectId: string;
@@ -34,6 +35,8 @@ export interface PhotoDetailData {
     aiDescriptionStatus: "none" | "suggested" | "confirmed" | "rejected";
     urls: { thumb: string; display: string; original: string; annotated: string | null };
     annotationCount: number;
+    /** Pin notes + dimension labels of the saved markup. */
+    legend: MarkupLegend | null;
   };
   paired: { id: string; phase: PhotoPhase; caption: string | null; display: string; takenAt: string } | null;
   duplicateOf: { id: string; thumb: string } | null;
@@ -127,7 +130,7 @@ export function PhotoDetailView({ data }: { data: PhotoDetailData }) {
               <img src={displayed} alt={photo.caption ?? "Project photo"} className="max-h-[75dvh] w-full object-contain" />
               <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-3 py-2 text-sm">
                 {showAnnotated && photo.urls.annotated ? (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-accent"><PenLine className="size-4" /> Annotated copy</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-accent"><PenLine className="size-4" /> Marked-up copy</span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 font-medium text-text"><ImageIcon className="size-4" /> Original photo</span>
                 )}
@@ -135,7 +138,7 @@ export function PhotoDetailView({ data }: { data: PhotoDetailData }) {
                   <div className="flex rounded-lg border border-border bg-surface-2 p-0.5" role="radiogroup" aria-label="Show">
                     {[
                       { v: false, l: "Original" },
-                      { v: true, l: "Annotated" },
+                      { v: true, l: "Markup" },
                     ].map((o) => (
                       <button key={o.l} type="button" role="radio" aria-checked={showAnnotated === o.v} onClick={() => setShowAnnotated(o.v)} className={cn("h-9 rounded-md px-3 text-sm", showAnnotated === o.v ? "bg-surface font-medium shadow-card" : "text-muted")}>
                         {o.l}
@@ -144,13 +147,30 @@ export function PhotoDetailView({ data }: { data: PhotoDetailData }) {
                   </div>
                 ) : null}
               </figcaption>
+              {showAnnotated && photo.urls.annotated && photo.legend && (photo.legend.pins.length || photo.legend.dimensions.length) ? (
+                <div className="border-t border-border bg-surface px-3 py-2 text-sm" data-testid="photo-markup-legend">
+                  <ul className="space-y-1">
+                    {photo.legend.pins.map((p) => (
+                      <li key={p.n} className="flex gap-2">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-text text-[11px] font-bold text-surface">{p.n}</span>
+                        <span className="min-w-0">{p.note}</span>
+                      </li>
+                    ))}
+                    {photo.legend.dimensions.length ? (
+                      <li className="text-muted">
+                        Dimensions: <span className="font-medium text-text tabular-nums">{photo.legend.dimensions.join(", ")}</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              ) : null}
             </figure>
           )}
 
           <div className="flex flex-wrap gap-2">
             {data.canEdit ? (
               <Link href={`${base}/${photo.id}/annotate`} className={buttonClass("secondary", "md")}>
-                <PenLine className="size-4" /> {photo.annotationCount ? "Edit annotations" : "Annotate"}
+                <PenLine className="size-4" /> {photo.annotationCount ? "Edit markup" : "Mark up"}
               </Link>
             ) : null}
             {data.paired ? (

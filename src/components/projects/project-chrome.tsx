@@ -22,7 +22,7 @@ const SECTION_TITLES: Record<string, string> = {
   activity: "Activity",
 };
 const NESTED_TITLES: Record<string, string> = { photos: "Photo", "change-orders": "Change order", documents: "Document", scope: "Scope item" };
-const LEAF_TITLES: Record<string, string> = { annotate: "Annotate photo" };
+const LEAF_TITLES: Record<string, string> = { annotate: "Mark up photo" };
 
 /**
  * Routes that draw their own mockup-style top bar (back chevron + title + actions), so the

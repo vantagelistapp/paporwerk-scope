@@ -2,7 +2,7 @@ import "server-only";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbOrTx } from "@/server/db";
-import { areas, measurements, observations, projects, scopeItems } from "@/server/db/schema";
+import { areas, measurements, observations, photos, projects, scopeItems } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
 import { assertCan, assertOwnCapture, assertRole, can } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
@@ -18,7 +18,7 @@ export type MeasurementRow = typeof measurements.$inferSelect;
 
 const FORMULA_IDS = Object.keys(FORMULAS) as [FormulaId, ...FormulaId[]];
 const MEASUREMENT_STATUSES = ["confirmed", "approximate", "needs_verification"] as const;
-const MEASUREMENT_SOURCES = ["manual", "spoken", "derived", "cutlist"] as const;
+const MEASUREMENT_SOURCES = ["manual", "spoken", "derived", "cutlist", "photo"] as const;
 const optText = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v ? v : null));
 const optId = z.string().uuid().nullable().optional().or(z.literal("")).transform((v) => v || null);
 
@@ -27,6 +27,8 @@ const Common = {
   areaId: optId,
   scopeItemId: optId,
   observationId: optId,
+  /** Photo the measurement was read from (photo markup dimension line). */
+  photoId: optId,
   status: z.enum(MEASUREMENT_STATUSES).default("confirmed"),
   source: z.enum(MEASUREMENT_SOURCES).optional(),
   rawText: optText(2000),
@@ -68,6 +70,8 @@ export async function createMeasurement(
   if (item && item.projectId !== projectId) throw notFound("Scope item");
   const obs = await ownedOrNull(ctx, observations, d.observationId, "Observation", tx);
   if (obs && obs.projectId !== projectId) throw notFound("Observation");
+  const photo = await ownedOrNull(ctx, photos, d.photoId, "Photo", tx);
+  if (photo && photo.projectId !== projectId) throw notFound("Photo");
 
   let value: string, unit: string, formula: string | null = null, inputs: Record<string, string> | null = null, label: string;
   if ("formula" in d) {
@@ -100,6 +104,7 @@ export async function createMeasurement(
       areaId: area?.id ?? item?.areaId ?? null,
       scopeItemId: item?.id ?? null,
       observationId: obs?.id ?? null,
+      photoId: photo?.id ?? null,
       label,
       value,
       unit,
@@ -112,7 +117,7 @@ export async function createMeasurement(
       createdBy: ctx.userId,
     })
     .returning();
-  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}) }, tx);
+  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}), ...(photo ? { photoId: photo.id } : {}) }, tx);
   return row;
 }
 

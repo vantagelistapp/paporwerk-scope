@@ -7,7 +7,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Flag, Loader2, MapPin, Plus, X } from "lucide-react";
+import Link from "next/link";
+import { Check, CheckCircle2, Flag, Loader2, MapPin, PenLine, Plus, X } from "lucide-react";
+import { buttonClass } from "@/components/ui/button";
 import { Input } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { queueAndSend, type SendOutcome } from "@/lib/offline/queue";
@@ -26,7 +28,7 @@ export interface WalkthroughOpt {
   title: string;
   status: string;
 }
-export type Notice = { tone: "ok" | "warn" | "err"; text: string };
+export type Notice = { tone: "ok" | "warn" | "err"; text: string; action?: { href: string; label: string; testId?: string } };
 
 export function vibrate(p: number | number[]) {
   try {
@@ -103,11 +105,15 @@ export function useCameraUpload(opts: { projectId: string; areaId: string | null
       if (!files.length) return;
       setBusy((n) => n + files.length);
       let ok = 0;
+      let lastId: string | null = null;
       let queued = 0;
       let lastErr: string | null = null;
       for (const f of files) {
         const r = await uploadPhoto(f, { projectId, areaId, walkthroughId }, () => undefined);
-        if (r.status === "uploaded") ok++;
+        if (r.status === "uploaded") {
+          ok++;
+          lastId = r.photo.id;
+        }
         else if (r.status === "queued") queued++;
         else lastErr = r.error;
         setBusy((n) => n - 1);
@@ -115,7 +121,13 @@ export function useCameraUpload(opts: { projectId: string; areaId: string | null
       if (ok) onUploaded?.();
       if (lastErr) onNotice({ tone: "err", text: lastErr });
       else if (queued) onNotice({ tone: "warn", text: `${queued} photo${queued === 1 ? "" : "s"} saved on this device — will upload when back online.` });
-      else onNotice({ tone: "ok", text: `${ok} photo${ok === 1 ? "" : "s"} added` });
+      else
+        onNotice({
+          tone: "ok",
+          text: `${ok} photo${ok === 1 ? "" : "s"} added`,
+          // Straight into markup for the (last) photo just taken.
+          action: lastId ? { href: `/app/projects/${projectId}/photos/${lastId}/annotate?from=capture`, label: "Mark up", testId: "capture-markup" } : undefined,
+        });
     },
     [projectId, areaId, walkthroughId, onNotice, onUploaded],
   );
@@ -301,6 +313,21 @@ export function WalkthroughSelect({ projectId, walkthroughs, walkthroughId, requ
 
 export function NoticeBar({ notice }: { notice: Notice | null }) {
   if (!notice) return null;
+  if (notice.action) {
+    // A follow-up action (e.g. "Mark up" the photo just taken) floats above the fold, where the
+    // person's thumb is, instead of appearing far down the capture screen.
+    return (
+      <div role="status" className="fixed inset-x-3 bottom-[calc(var(--nav-offset)+0.5rem)] z-40 mx-auto max-w-md lg:right-8 lg:left-auto lg:mx-0 lg:w-96">
+        <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface py-2 pr-2 pl-4 shadow-pop">
+          <CheckCircle2 className="size-5 shrink-0 text-success" aria-hidden />
+          <span className="min-w-0 flex-1 text-sm font-medium text-text">{notice.text}</span>
+          <Link href={notice.action.href} data-testid={notice.action.testId} className={buttonClass("primary", "md", "shrink-0")}>
+            <PenLine className="size-4" /> {notice.action.label}
+          </Link>
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       role="status"
@@ -319,7 +346,7 @@ export function useNotice() {
   const [notice, setNotice] = useState<Notice | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), notice.tone === "ok" ? 5000 : 9000);
+    const t = window.setTimeout(() => setNotice(null), notice.tone === "ok" && !notice.action ? 5000 : 12000);
     return () => window.clearTimeout(t);
   }, [notice]);
   return [notice, setNotice] as const;

@@ -4,6 +4,7 @@ import { AppError } from "@/server/errors";
 import { getPhoto, listLinkableScopeItems, listPhotos, photoUrls, visionStatus } from "@/server/services/photos";
 import { PhotoDetailView, type PhotoDetailData } from "@/components/photos/photo-detail";
 import type { PhotoPhase } from "@/lib/contracts/domain";
+import { markupLegend, readStoredShapes } from "@/components/photos/annotation-geometry";
 import { loadProject } from "../../_data";
 
 export const metadata = { title: "Photo" };
@@ -43,6 +44,7 @@ export default async function PhotoDetailPage({ params }: { params: Promise<{ id
       aiDescriptionStatus: photo.aiDescriptionStatus as PhotoDetailData["photo"]["aiDescriptionStatus"],
       urls,
       annotationCount: Array.isArray(annotation?.shapes) ? (annotation.shapes as unknown[]).length : 0,
+      legend: annotation ? markupLegend(readStoredShapes(annotation.shapes)) : null,
     },
     paired: paired ? { id: paired.id, phase: paired.phase as PhotoPhase, caption: paired.caption, display: photoUrls(paired).display, takenAt: (paired.takenAt ?? paired.capturedAt).toISOString() } : null,
     duplicateOf: duplicateOf ? { id: duplicateOf.id, thumb: photoUrls(duplicateOf).thumb } : null,

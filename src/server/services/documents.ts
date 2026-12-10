@@ -24,6 +24,7 @@ import {
   walkthroughs,
 } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
+import { markupLegend, readStoredShapes } from "@/components/photos/annotation-geometry";
 import { assertRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { nextCounter } from "@/server/counters";
@@ -225,7 +226,7 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
 
   // Photos (+ annotations)
   const photoRows = await tx
-    .select({ p: photos, renderedKey: annotations.renderedKey })
+    .select({ p: photos, renderedKey: annotations.renderedKey, shapes: annotations.shapes })
     .from(photos)
     .leftJoin(annotations, and(eq(annotations.photoId, photos.id), eq(annotations.orgId, ctx.orgId)))
     .where(inOrg(ctx, photos, eq(photos.projectId, projectId), isNull(photos.duplicateOfId)))
@@ -601,7 +602,8 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
       const unit = isKnownUnit(m.unit) ? UNIT_LABELS[m.unit].short : m.unit;
       const marker = m.status === "approximate" ? "≈ " : "";
       const note = m.status === "needs_verification" ? " (to be verified)" : "";
-      g.items.push(`${m.label}: ${marker}${dec(m.value).toString()} ${unit}${note}`);
+      const typed = m.source === "photo" && m.rawText && m.rawText !== `${dec(m.value).toString()} ${m.unit}` ? ` (${m.rawText}, from photo markup)` : m.source === "photo" ? " (from photo markup)" : "";
+      g.items.push(`${m.label}: ${marker}${dec(m.value).toString()} ${unit}${typed}${note}`);
       byArea.set(key, g);
     }
     const groups = [...byArea.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
@@ -610,13 +612,15 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
   if (options.notes) add("notes", "Notes", [{ type: "paragraph", text: options.notes, tone: "normal" }]);
 
   const snapPhotos: SnapshotPhoto[] = usedPhotos.map((id) => {
-    const { p, renderedKey } = photoById.get(id)!;
+    const { p, renderedKey, shapes } = photoById.get(id)!;
+    const legend = renderedKey ? markupLegend(readStoredShapes(shapes)) : null;
     if (p.aiDescriptionStatus === "suggested") unconfirmedAi++;
     return {
       id: p.id,
       key: renderedKey ?? p.displayKey,
       thumbKey: p.thumbKey,
       annotated: !!renderedKey,
+      markup: legend && (legend.pins.length || legend.dimensions.length) ? legend : null,
       caption: p.caption,
       confirmedDescription: p.aiDescriptionStatus === "confirmed" ? p.aiDescription : null,
       phase: (p.phase as PhotoPhase) ?? "general",

@@ -672,19 +672,21 @@ export const measurements = pgTable(
     areaId: uuid("area_id").references(() => areas.id, { onDelete: "set null" }),
     scopeItemId: uuid("scope_item_id").references(() => scopeItems.id, { onDelete: "set null" }),
     observationId: uuid("observation_id").references(() => observations.id, { onDelete: "set null" }),
+    /** Photo this measurement was taken from (a dimension line drawn in photo markup). */
+    photoId: uuid("photo_id").references(() => photos.id, { onDelete: "set null" }),
     label: text("label").notNull(),
     value: qty("value").notNull(),
     unit: text("unit").notNull(),
     inputs: jsonb("inputs"), // MeasurementInputs — user-entered dimensions preserved verbatim
     formula: text("formula"), // e.g. "rect_area(length,width)"
-    source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist
+    source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist | photo
     status: text("status").notNull().default("confirmed"), // confirmed | approximate | needs_verification
     rawText: text("raw_text"),
     clientId: text("client_id"), // idempotency key from the offline capture queue
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId)],
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId), index("measurements_photo_idx").on(t.photoId)],
 );
 
 export const estimates = pgTable(
