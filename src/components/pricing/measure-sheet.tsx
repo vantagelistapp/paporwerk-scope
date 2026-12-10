@@ -33,13 +33,15 @@ function describeMeasurement(m: ClientMeasurement) {
  * units, then apply it to the scope item. The raw inputs are stored verbatim.
  */
 export function MeasureSheet({
-  open, onClose, item, measurements, onCreate, onApply, onDelete, canEdit,
+  open, onClose, item, measurements, onCreate, onApply, onDelete, canEdit, canDelete,
 }: {
   open: boolean; onClose: () => void; item: ClientItem | null; measurements: ClientMeasurement[];
   onCreate: (input: MeasureInput, applyTo: { itemId: string; opts: ApplyOpts } | null) => Promise<Res>;
   onApply: (measurementId: string, itemId: string, opts: ApplyOpts) => Promise<Res>;
   onDelete: (measurementId: string) => Promise<Res>;
   canEdit: boolean;
+  /** Per-measurement delete permission (field techs: only their own). Defaults to canEdit. */
+  canDelete?: (m: ClientMeasurement) => boolean;
 }) {
   const [mode, setMode] = useState<"formula" | "direct">("formula");
   const [formula, setFormula] = useState<FormulaId>("rect_area");
@@ -212,7 +214,7 @@ export function MeasureSheet({
                     {canEdit && item ? (
                       <Button size="sm" variant="secondary" className="h-11" disabled={pending || !!optsErr} onClick={() => run(() => onApply(m.id, item.id, { wastePct: waste, roundUpTo: roundUp }), true)}>Apply</Button>
                     ) : null}
-                    {canEdit ? (
+                    {canEdit && (canDelete ? canDelete(m) : true) ? (
                       <button type="button" aria-label="Delete measurement" disabled={pending} onClick={() => run(() => onDelete(m.id), false)} className="flex size-11 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-danger">
                         <Trash2 className="size-4" />
                       </button>

@@ -86,8 +86,9 @@ describe("change orders", () => {
     const ack = await markChangeOrderStatus(a, co.id, "acknowledged");
     expect(ack.status).toBe("acknowledged");
     expect((await markChangeOrderStatus(a, co.id, "acknowledged")).status).toBe("acknowledged"); // idempotent
-    await expect(markChangeOrderStatus(a, co.id, "draft")).rejects.toThrow(/cannot be marked/);
-    expect((await markChangeOrderStatus(a, co.id, "void")).status).toBe("void");
+    // Client reviewed (share-link acknowledgment) is not an approval: it can still be reopened.
+    await expect(markChangeOrderStatus(a, co.id, "void")).rejects.toThrow(/reason/);
+    expect((await markChangeOrderStatus(a, co.id, "void", { reason: "Customer withdrew request" })).status).toBe("void");
     await expect(markChangeOrderStatus(a, co.id, "issued")).rejects.toThrow(/cannot be marked/);
   });
 

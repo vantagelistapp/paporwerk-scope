@@ -14,6 +14,7 @@ const KNOWN: Record<string, (m: Meta) => string> = {
   "area.delete": (m) => `Deleted area ${q(m?.name)}`,
   "area.reorder": () => "Reordered areas",
   "walkthrough.start": () => "Started a walkthrough",
+  "project.crew": () => "Updated the crew",
   "walkthrough.complete": (m) => (str(m?.title) ? `Completed walkthrough ${q(m?.title)}` : "Completed a walkthrough"),
 };
 const FIELD: Record<string, string> = { name: "name", description: "description", status: "status", organizeBy: "organization", propertyId: "property", customerId: "customer", mode: "mode" };

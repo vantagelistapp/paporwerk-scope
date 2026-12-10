@@ -1,5 +1,19 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import {
+  acceptDraftSuggestions,
+  getDraftRun,
+  kickDraftQueue,
+  previewDraft,
+  rejectDraftSuggestion,
+  startDraft,
+  type DraftPreview,
+  type DraftProgress,
+  type DraftRun,
+  type DraftScopeInput,
+  type DraftSummary,
+} from "@/server/services/ai-drafting";
 import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import {
@@ -126,9 +140,10 @@ export async function reorderScopeAction(projectId: string, orderedIds: string[]
   });
 }
 
-export async function applyTemplateAction(projectId: string, templateId: string, itemKeys: string[], areaId: string | null): Promise<ActionResult<number>> {
+/** `requestId`: client nonce per apply, so a double submit doesn't add the items twice. */
+export async function applyTemplateAction(projectId: string, templateId: string, itemKeys: string[], areaId: string | null, requestId?: string | null): Promise<ActionResult<number>> {
   return toResult(async () => {
-    const ids = await applyTemplate(await requireCtx(), projectId, templateId, itemKeys, areaId);
+    const ids = await applyTemplate(await requireCtx(), projectId, templateId, itemKeys, areaId, { requestId });
     reval(projectId);
     return ids.length;
   });
@@ -184,6 +199,61 @@ export async function deletePhraseAction(id: string): Promise<ActionResult<null>
   return toResult(async () => {
     await deleteSavedPhrase(await requireCtx(), id);
     revalidatePath("/app/more/templates");
+    return null;
+  });
+}
+
+/* ─────────── Draft scope (AI or built-in) ─────────── */
+
+export interface DraftRunView {
+  id: string;
+  status: string;
+  progress: DraftProgress | null;
+  engine: string | null;
+  fallbackReason: string | null;
+  summary: DraftSummary | null;
+  error: string | null;
+  costMicros: number;
+}
+const runView = (r: DraftRun): DraftRunView => ({
+  id: r.id, status: r.status, progress: (r.progress as DraftProgress | null) ?? null, engine: r.engine, fallbackReason: r.fallbackReason,
+  summary: (r.summary as DraftSummary | null) ?? null, error: r.error, costMicros: r.costMicros,
+});
+
+export async function previewDraftAction(projectId: string, input: DraftScopeInput): Promise<ActionResult<DraftPreview>> {
+  return toResult(async () => previewDraft(await requireCtx(), projectId, input));
+}
+
+export async function startDraftAction(projectId: string, input: DraftScopeInput): Promise<ActionResult<DraftRunView>> {
+  return toResult(async () => {
+    const run = await startDraft(await requireCtx(), projectId, input);
+    after(kickDraftQueue);
+    return runView(run);
+  });
+}
+
+export async function draftRunStatusAction(projectId: string, runId: string): Promise<ActionResult<DraftRunView>> {
+  return toResult(async () => {
+    const run = await getDraftRun(await requireCtx(), projectId, runId);
+    // if nothing picked the job up (no worker, after() cut short), drain it from this request
+    if (run.status === "queued" && Date.now() - run.createdAt.getTime() > 3000) after(kickDraftQueue);
+    if (run.status === "done") reval(projectId);
+    return runView(run);
+  });
+}
+
+export async function acceptSuggestionsAction(projectId: string, input: { ids: string[] } | { highConfidence: true }): Promise<ActionResult<number>> {
+  return toResult(async () => {
+    const n = await acceptDraftSuggestions(await requireCtx(), projectId, input);
+    reval(projectId);
+    return n;
+  });
+}
+
+export async function rejectSuggestionAction(projectId: string, id: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    await rejectDraftSuggestion(await requireCtx(), projectId, id);
+    reval(projectId);
     return null;
   });
 }

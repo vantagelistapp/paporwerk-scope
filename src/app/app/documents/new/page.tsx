@@ -2,14 +2,14 @@ import Link from "next/link";
 import { ChevronRight, Folder, FolderPlus } from "lucide-react";
 import { EmptyState } from "@/components/ui";
 import { ScreenBar } from "@/components/documents/screen-bar";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { listProjects } from "@/server/services/projects";
 
 export const metadata = { title: "New report" };
 
 /** "New report" entry from the Reports tab: pick the project, then choose the report type there. */
 export default async function NewReportPage() {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.create")).ctx;
   const projects = await listProjects(ctx, { limit: 100 });
   return (
     <div className="mx-auto max-w-xl">

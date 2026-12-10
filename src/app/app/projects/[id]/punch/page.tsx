@@ -1,4 +1,4 @@
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { listPunchItems } from "@/server/services/punch";
 import { listBaseScopeItems, listProjectPhotosForLinking } from "@/server/services/change-orders";
 import { signedMediaUrl } from "@/server/storage";
@@ -47,7 +47,7 @@ export default async function PunchPage({ params }: { params: Promise<{ id: stri
         areas={areas.map((a) => ({ id: a.id, name: a.name }))}
         scopeItems={scope.filter((s) => s.status !== "excluded").map((s) => ({ id: s.id, proposedAction: s.proposedAction, locationLabel: s.locationLabel, hasPunch: punched.has(s.id) }))}
         projectPhotos={photos.map((p) => ({ id: p.id, thumbUrl: signedMediaUrl(p.thumbKey), caption: p.caption }))}
-        canEdit={canEdit(ctx)}
+        canEdit={can(ctx, "punch.update")}
         actions={actions}
       />
     </div>

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db } from "@/server/db";
 import { projects, recordings, transcripts } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertRole } from "@/server/context";
+import { assertOwnCapture, assertRole } from "@/server/context";
 import { inOrg, owned } from "@/server/tenancy";
 import { audit } from "@/server/audit";
 import { env } from "@/server/env";
@@ -160,6 +160,7 @@ export async function getRecording(ctx: OrgContext, id: string): Promise<Recordi
 export async function deleteRecording(ctx: OrgContext, id: string) {
   assertRole(ctx, "member");
   const r = await owned(ctx, recordings, id, "Recording");
+  assertOwnCapture(ctx, r.createdBy, "recordings");
   await db.delete(recordings).where(inOrg(ctx, recordings, eq(recordings.id, id)));
   await storage().delete(r.storageKey).catch((e) => console.error("recording object delete failed", e));
   await audit(ctx, "recording.delete", { type: "recording", id }, { projectId: r.projectId, sha256: r.sha256 });

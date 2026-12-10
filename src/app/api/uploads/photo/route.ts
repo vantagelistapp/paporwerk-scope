@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { asCapture } from "@/server/context";
 import { apiRoute, readFormDataLimited } from "@/server/auth/api";
 import { AppError, invalid } from "@/server/errors";
 import { env } from "@/server/env";
 import { photoUrls, uploadPhoto } from "@/server/services/photos";
+import { assertQueueOwner } from "@/server/services/offline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,12 +22,14 @@ type FileResult =
  * Responds 200 with per-file results; 4xx only when the whole request is invalid.
  */
 export const POST = apiRoute(async (req, ctx) => {
+  ctx = asCapture(ctx); // field techs may capture (assigned projects only, enforced by tenancy)
   // Cap enforced while streaming (also covers chunked bodies without Content-Length).
   const form = await readFormDataLimited(req, (env().MAX_UPLOAD_MB * MAX_FILES + 1) * 1024 * 1024, "Upload is too large");
   const str = (k: string) => {
     const v = form.get(k);
     return typeof v === "string" ? v : null;
   };
+  assertQueueOwner(ctx, form);
   const files = form.getAll("file").filter((f): f is File => typeof f === "object" && f !== null && "arrayBuffer" in f);
   if (!files.length) throw invalid("No photo attached");
   if (files.length > MAX_FILES) throw invalid(`At most ${MAX_FILES} photos per upload`);

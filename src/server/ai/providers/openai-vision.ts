@@ -1,6 +1,7 @@
 import "server-only";
 import type { PhotoDescriptionResult, VisionProvider } from "@/lib/contracts/ai";
 import { env } from "@/server/env";
+import { afterBilling, PaidCallError } from "@/server/ai/paid-error";
 import { parseVisionJson, visionSystemPrompt, visionUserText } from "./vision-common";
 
 /**
@@ -41,10 +42,17 @@ export class OpenAIVisionProvider implements VisionProvider {
       signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) throw new Error(`OpenAI vision request failed (${res.status})`);
-    const body = (await res.json()) as { choices?: { message?: { content?: string | null; refusal?: string | null } }[] };
+    // A 200 reply is billed: failures from here on carry the cost (usage when reported, else the estimate).
+    let body: { choices?: { message?: { content?: string | null; refusal?: string | null } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    try {
+      body = (await res.json()) as typeof body;
+    } catch (e) {
+      throw new PaidCallError("OpenAI vision reply could not be read", this.estimateCostMicros(), { cause: e });
+    }
+    const cost = this.estimateCostMicros();
     const msg = body.choices?.[0]?.message;
-    if (msg?.refusal) throw new Error("The AI provider declined to describe this photo");
-    return parseVisionJson(msg?.content ?? "");
+    if (msg?.refusal) throw new PaidCallError("The AI provider declined to describe this photo", cost);
+    return afterBilling(cost, () => parseVisionJson(msg?.content ?? ""));
   }
 }
 

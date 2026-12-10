@@ -1,7 +1,11 @@
 import "server-only";
 import type { PhotoDescriptionResult, VisionProvider } from "@/lib/contracts/ai";
 import { env } from "@/server/env";
-import { parseVisionJson, visionSystemPrompt, visionUserText } from "./vision-common";
+import { afterBilling } from "@/server/ai/paid-error";
+import { callAnthropic, estimateTokens, imageTokens, toStrictJsonSchema, tokenCostMicros } from "./anthropic-common";
+import { VisionResultSchema, parseVisionJson, visionSystemPrompt, visionUserText } from "./vision-common";
+
+const MAX_TOKENS = 2048;
 
 /**
  * Anthropic Messages API vision adapter (raw fetch — no SDK dependency in this project).
@@ -14,38 +18,25 @@ export class AnthropicVisionProvider implements VisionProvider {
   constructor(
     private apiKey: string,
     private model: string,
+    private fetchImpl?: typeof fetch,
   ) {
     this.id = `anthropic:${model}`;
   }
-  /** ~1.6k input tokens (≤1568px image + prompt) and ≤500 output tokens at Sonnet-tier rates, rounded up. */
+  /** Upper bound: one ≤1568px image + prompt in, MAX_TOKENS out (thinking counts as output). */
   estimateCostMicros(): number {
-    return 12_000;
+    return tokenCostMicros(this.model, imageTokens() + estimateTokens(visionSystemPrompt().length + 400), MAX_TOKENS);
   }
   async describe(image: Buffer, mimeType: string, context?: { location?: string; trade?: string }): Promise<PhotoDescriptionResult> {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({
-        model: this.model,
-        max_tokens: 1024,
-        system: visionSystemPrompt(),
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "image", source: { type: "base64", media_type: mimeType, data: image.toString("base64") } },
-              { type: "text", text: visionUserText(context) },
-            ],
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(60_000),
+    const reply = await callAnthropic({
+      apiKey: this.apiKey, model: this.model, system: visionSystemPrompt(), maxTokens: MAX_TOKENS, effort: "low",
+      jsonSchema: toStrictJsonSchema(VisionResultSchema), timeoutMs: 60_000, fetchImpl: this.fetchImpl, estimateMicros: this.estimateCostMicros(),
+      content: [
+        { type: "image", source: { type: "base64", media_type: mimeType, data: image.toString("base64") } },
+        { type: "text", text: visionUserText(context) },
+      ],
     });
-    if (!res.ok) throw new Error(`Anthropic vision request failed (${res.status})`);
-    const body = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[] };
-    if (body.stop_reason === "refusal") throw new Error("The AI provider declined to describe this photo");
-    const text = (body.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
-    return parseVisionJson(text);
+    // billed: a parse failure still costs reply.costMicros (PaidCallError → metered records it)
+    return afterBilling(reply.costMicros, () => parseVisionJson(reply.text));
   }
 }
 

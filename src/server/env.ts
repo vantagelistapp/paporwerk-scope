@@ -4,6 +4,12 @@ import { z } from "zod";
  * Centralised, validated configuration. Anything that can incur cost
  * (AI providers, billing) is OFF unless explicitly configured.
  */
+/** Optional credential: blank/whitespace (e.g. an empty Railway variable) counts as unset. */
+const optionalSecret = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined));
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().default("postgres://scope:scope@localhost:5432/scope_dev"),
@@ -26,16 +32,41 @@ const schema = z.object({
   AI_TRANSCRIPTION_PROVIDER: z.enum(["none", "openai"]).default("none"),
   AI_VISION_PROVIDER: z.enum(["none", "anthropic", "openai"]).default("none"),
   ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_MODEL: z.string().default("claude-sonnet-5-5"),
+  /** Default: Claude Opus 5.5 ($4 / $20 per 1M input/output tokens). Any current model id works, e.g. claude-sonnet-5-5. */
+  ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
+  /** Reasoning effort for Anthropic calls (output_config.effort). Lower = fewer (billed) thinking tokens. */
+  ANTHROPIC_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_TRANSCRIBE_MODEL: z.string().default("whisper-1"),
   /** Global hard ceiling across all orgs, micro-USD per calendar month. 0 = no paid AI at all. */
   AI_GLOBAL_MONTHLY_LIMIT_MICROS: z.coerce.number().int().nonnegative().default(0),
+  /**
+   * Global kill switch for paid "Draft scope with AI". false (default) = every org uses the free
+   * built-in rules engine, whatever its own setting. Each org must ALSO opt in (Settings → AI drafting).
+   */
+  AI_DRAFTING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  /** Per-org cap on "Draft scope" runs per hour (free or paid). */
+  AI_DRAFT_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().default(20),
+  /** Stripe billing master switch. Full billing config (keys, prices, live-key guard) lives in src/server/billing/core.ts. */
   BILLING_ENABLED: z
     .string()
     .optional()
     .transform((v) => v === "true"),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
+  /** Sign in with Google (OAuth client "Web application"). Feature is off unless both are set. */
+  GOOGLE_CLIENT_ID: optionalSecret,
+  GOOGLE_CLIENT_SECRET: optionalSecret,
+  /** Sign in with Apple. Feature is off unless all four are set. APPLE_CLIENT_ID = the Services ID. */
+  APPLE_CLIENT_ID: optionalSecret,
+  APPLE_TEAM_ID: optionalSecret,
+  APPLE_KEY_ID: optionalSecret,
+  /** Contents of the AuthKey_XXXX.p8 file; literal "\n" sequences are accepted for single-line env values. */
+  APPLE_PRIVATE_KEY: optionalSecret,
+  /** Only if Apple's portal asks to verify the domain: contents of apple-developer-domain-association.txt. */
+  APPLE_DOMAIN_ASSOCIATION: optionalSecret,
   REGISTRATION_OPEN: z
     .string()
     .optional()

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { DocumentView } from "@/components/documents/document-view";
 import { PrintButton } from "@/components/documents/print-button";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { getRevision, signSnapshotMedia } from "@/server/services/documents";
 
@@ -12,7 +12,7 @@ export const metadata = { title: "Print document", robots: { index: false, follo
 export default async function PrintDocumentPage({ params, searchParams }: { params: Promise<{ docId: string }>; searchParams: Promise<{ rev?: string; auto?: string }> }) {
   const { docId } = await params;
   const { rev, auto } = await searchParams;
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("documents.view")).ctx;
   let sel: Awaited<ReturnType<typeof getRevision>>;
   try {
     sel = await getRevision(ctx, docId, rev && /^\d{1,6}$/.test(rev) ? Number(rev) : null);

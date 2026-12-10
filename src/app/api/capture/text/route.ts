@@ -4,9 +4,10 @@ import { apiRoute, readBodyLimited, readFormDataLimited } from "@/server/auth/ap
 
 /** Typed notes are capped well below this; it only bounds what we buffer. */
 const MAX_BODY = 1024 * 1024;
-import type { OrgContext } from "@/server/context";
+import { asCapture, type OrgContext } from "@/server/context";
 import { invalid } from "@/server/errors";
 import { captureTypedNote } from "@/server/services/transcripts";
+import { assertQueueOwner } from "@/server/services/offline";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,7 @@ export const POST = apiRoute(async (req, ctx) => {
 });
 
 async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
+  ctx = asCapture(ctx); // field techs may capture (assigned projects only, enforced by tenancy)
   let body: Record<string, unknown>;
   const type = req.headers.get("content-type") ?? "";
   if (type.includes("application/json")) {
@@ -43,6 +45,7 @@ async function handle(req: NextRequest, ctx: OrgContext): Promise<Response> {
     const fd = await readFormDataLimited(req, MAX_BODY, "Note is too long.");
     body = Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string"));
   }
+  assertQueueOwner(ctx, body);
   const pick = (k: string) => (typeof body[k] === "string" ? (body[k] as string) : null);
   const out = await captureTypedNote(ctx, {
     projectId: pick("projectId") ?? "",

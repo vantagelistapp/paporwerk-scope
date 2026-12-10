@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Camera, ChevronRight, FolderOpen, FolderPlus, MapPin } from "lucide-react";
 import { requireCtx } from "@/server/auth/session";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
 import { listProjects } from "@/server/services/projects";
 import { EmptyState } from "@/components/ui";
 import { QuickScopeButton } from "@/components/capture/quick-scope-button";
@@ -44,6 +44,8 @@ export default async function CaptureLauncherPage() {
             <ChevronRight className="size-5 shrink-0 text-subtle" />
           </Link>
         </div>
+      ) : can(ctx, "capture") ? (
+        <p className="mb-6 rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-muted">Pick one of your assigned projects to capture photos, voice notes and measurements.</p>
       ) : (
         <p className="mb-8 rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-muted">You have view-only access. Ask an admin for member access to capture.</p>
       )}
@@ -79,7 +81,8 @@ export default async function CaptureLauncherPage() {
             ))}
           </ul>
         ) : (
-          <EmptyState icon={<Camera />} title="No active projects yet" body="Start a site walk, or tap Quick Scope to start talking right away. You can name the project and attach a property later." />
+          <EmptyState icon={<Camera />} title={can(ctx, "projects.viewAll") ? "No active projects yet" : "No assigned projects"}
+            body={can(ctx, "projects.viewAll") ? "Start a site walk, or tap Quick Scope to start talking right away. You can name the project and attach a property later." : "When someone assigns you to a project, it shows up here."} />
         )}
       </section>
     </div>

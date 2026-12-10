@@ -4,7 +4,7 @@ import { PgTable, type PgColumn } from "drizzle-orm/pg-core";
 import JSZip from "jszip";
 import { db } from "@/server/db";
 import * as schema from "@/server/db/schema";
-import { annotations, areas, documentRevisions, memberships, organizations, photos, projects, recordings, scopeItemPhotos, scopeItems, users } from "@/server/db/schema";
+import { annotations, areas, documentRevisions, memberships, organizations, photos, projects, recordings, scopeItemPhotos, signatureRequests, scopeItems, users } from "@/server/db/schema";
 import { inOrg, owned } from "@/server/tenancy";
 import { prepareImages } from "@/server/pdf/images";
 import { renderDocumentDocx } from "@/server/docx/render";
@@ -234,7 +234,7 @@ export async function projectPhotoPackage(ctx: OrgContext, projectId: string, op
 /** Tables that are never exported (secrets / internal plumbing). */
 const EXCLUDED_TABLES = new Set(["sessions", "password_resets", "jobs"]);
 /** Columns stripped from export (secrets). */
-const STRIPPED_COLUMNS: Record<string, string[]> = { share_links: ["tokenHash"] };
+const STRIPPED_COLUMNS: Record<string, string[]> = { share_links: ["tokenHash"], signature_requests: ["tokenHash"], invitations: ["tokenHash"] };
 const CSV_TABLES = ["projects", "scope_items", "punch_items", "measurements"];
 export const DEFAULT_EXPORT_MAX_BYTES = 500 * 1024 * 1024;
 
@@ -321,7 +321,9 @@ export async function exportOrganization(ctx: OrgContext, opts: { maxBytes?: num
     const ph = await db.select({ k: photos.originalKey }).from(photos).where(eq(photos.orgId, ctx.orgId)).orderBy(asc(photos.id));
     const au = await db.select({ k: recordings.storageKey }).from(recordings).where(eq(recordings.orgId, ctx.orgId)).orderBy(asc(recordings.id));
     const pdfs = await db.select({ k: documentRevisions.pdfKey }).from(documentRevisions).where(eq(documentRevisions.orgId, ctx.orgId)).orderBy(asc(documentRevisions.id));
-    for (const r of [...ph, ...au, ...pdfs]) if (r.k) keys.push(r.k);
+    const sigs = await db.select({ a: signatureRequests.signatureKey, b: signatureRequests.signedPdfKey }).from(signatureRequests).where(eq(signatureRequests.orgId, ctx.orgId)).orderBy(asc(signatureRequests.id));
+    const sigKeys = sigs.flatMap((r) => [{ k: r.a }, { k: r.b }]);
+    for (const r of [...ph, ...au, ...pdfs, ...sigKeys]) if (r.k) keys.push(r.k);
     if (org.logoStorageKey) keys.push(org.logoStorageKey);
     let total = 0;
     const prefix = `org/${ctx.orgId}/`;

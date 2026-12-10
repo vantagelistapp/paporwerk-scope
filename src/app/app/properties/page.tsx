@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { Building2, ChevronRight, Plus, Search, Users } from "lucide-react";
 import { EmptyState, Input, LinkButton, PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { listProperties } from "@/server/services/projects";
 import { formatAddress, plural } from "@/components/projects/format";
 
 export const metadata = { title: "Properties" };
 
 export default async function PropertiesPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("customers.view")).ctx;
   const q = ((await searchParams).q ?? "").trim().slice(0, 100);
   const rows = await listProperties(ctx, q || undefined);
   return (

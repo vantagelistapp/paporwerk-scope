@@ -26,13 +26,17 @@ export function hidesBottomNav(path: string) {
   return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || path.startsWith("/app/capture");
 }
 
-export function BottomNav() {
+/** Field techs have no Reports (documents carry prices): that tab becomes Activity. */
+const fieldItems = items.map((i) => (i.href === "/app/documents" ? { href: "/app/activity", label: "Activity", icon: Bell } : i));
+
+export function BottomNav({ showReports = true }: { showReports?: boolean }) {
   const path = usePathname();
   if (hidesBottomNav(path)) return null;
+  const list = showReports ? items : fieldItems;
   return (
     <nav data-bottom-nav aria-label="Primary" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg/95 backdrop-blur pb-safe lg:hidden">
       <ul className="mx-auto grid max-w-lg grid-cols-5">
-        {items.map((it) => {
+        {list.map((it) => {
           const active = isActive(path, it.href, "exact" in it ? it.exact : false);
           const Icon = it.icon;
           if ("capture" in it) {
@@ -64,9 +68,11 @@ const sideExtra = [
 ];
 
 /** Desktop sidebar: dark surface, glowing cyan Capture button, brand-tinted active row. */
-export function SideNav({ orgName, userName }: { orgName: string; userName: string }) {
+export function SideNav({ orgName, userName, showReports = true }: { orgName: string; userName: string; showReports?: boolean }) {
   const path = usePathname();
-  const links = [...items.filter((i) => !("capture" in i)).slice(0, 3), ...sideExtra, items[4]];
+  const links = [...items.filter((i) => !("capture" in i)).slice(0, 3), ...sideExtra, items[4]].filter(
+    (i) => showReports || (i.href !== "/app/documents" && i.href !== "/app/properties"),
+  );
   return (
     <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-surface/60 lg:flex">
       <div className="px-5 pb-4 pt-6"><Link href="/app" aria-label="PAPORWERK Scope home"><Logo /></Link></div>

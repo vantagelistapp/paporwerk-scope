@@ -1,6 +1,6 @@
 import { Lock } from "lucide-react";
 import { PageHeader } from "@/components/ui";
-import { requireCtx } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { ROLE_RANK } from "@/lib/contracts/domain";
 import { getOrganization } from "@/server/services/organization";
 import { CompanyForm } from "@/components/settings/company-form";
@@ -9,7 +9,7 @@ import { LogoUploader } from "@/components/settings/logo-uploader";
 export const metadata = { title: "Company profile" };
 
 export default async function CompanyPage() {
-  const ctx = await requireCtx();
+  const ctx = (await requirePermission("org.view")).ctx;
   const o = await getOrganization(ctx);
   const isAdmin = ROLE_RANK[ctx.role] >= ROLE_RANK.admin;
   return (

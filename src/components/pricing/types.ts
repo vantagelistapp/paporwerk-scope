@@ -55,6 +55,7 @@ export interface ClientMeasurement {
   status: string;
   scopeItemId: string | null;
   areaId: string | null;
+  createdBy: string | null;
 }
 
 /** Trim NUMERIC "12.5000" → "12.5"; null → "". */
@@ -111,6 +112,7 @@ export function toClientMeasurement(m: typeof measurements.$inferSelect): Client
     status: m.status,
     scopeItemId: m.scopeItemId,
     areaId: m.areaId,
+    createdBy: m.createdBy,
   };
 }
 
@@ -146,3 +148,8 @@ export function clientLine(i: ClientItem): SignedPricingLineInput {
 }
 
 export const isPricedClient = (i: ClientItem) => i.pricingEnabled && i.status !== "excluded";
+
+/** Same item with every money field blanked — for people without `pricing.view` (field techs). */
+export function withoutPricing(i: ClientItem): ClientItem {
+  return { ...i, pricingEnabled: false, materialUnitCost: "", laborUnitCost: "", laborHours: "", laborRate: "", equipmentCost: "", wastePct: "", markupPct: "", taxable: false, isCredit: false };
+}

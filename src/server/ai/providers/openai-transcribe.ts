@@ -1,6 +1,7 @@
 import "server-only";
 import type { TranscriptionProvider, TranscriptionResult, TranscriptSegment } from "@/lib/contracts/ai";
 import { env } from "@/server/env";
+import { PaidCallError } from "@/server/ai/paid-error";
 
 /**
  * OpenAI audio transcription (whisper-1 / gpt-4o-*-transcribe). PAID.
@@ -64,12 +65,13 @@ export class OpenAITranscriptionProvider implements TranscriptionProvider {
       }
       throw new Error(`Transcription provider error (${res.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`);
     }
-    const j = (await res.json()) as {
-      text?: string;
-      language?: string;
-      duration?: number;
-      segments?: { start: number; end: number; text: string }[];
-    };
+    let j: { text?: string; language?: string; duration?: number; segments?: { start: number; end: number; text: string }[] };
+    try {
+      j = (await res.json()) as typeof j;
+    } catch (e) {
+      // billed (200) but unreadable: record the estimate (duration unknown here → 90 s upper bound)
+      throw new PaidCallError("Transcription reply could not be read", this.estimateCostMicros(0), { cause: e });
+    }
     const segments: TranscriptSegment[] | undefined = j.segments?.map((s) => ({
       start: Math.round(s.start * 1000),
       end: Math.round(s.end * 1000),

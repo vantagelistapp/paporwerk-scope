@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/session";
+import { asCapture } from "@/server/context";
 import { toResult, type ActionResult } from "@/server/action";
 import {
   bulkUpdatePhotos, clearAnnotations, confirmAiDescription, deletePhoto, linkPhotoToScopeItem, pairPhotos, rejectAiDescription,
@@ -17,26 +18,26 @@ async function run<T>(projectId: string, fn: () => Promise<T>): Promise<ActionRe
 }
 
 export async function updatePhotoAction(projectId: string, photoId: string, input: { caption?: string | null; areaId?: string | null; phase?: string }): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, async () => {
     await updatePhoto(ctx, photoId, input as Parameters<typeof updatePhoto>[2]);
   });
 }
 
 export async function bulkUpdatePhotosAction(projectId: string, ids: string[], input: { areaId?: string | null; phase?: string }): Promise<ActionResult<number>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, () => bulkUpdatePhotos(ctx, projectId, ids, input));
 }
 
 export async function pairPhotosAction(projectId: string, photoId: string, otherId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, async () => {
     await pairPhotos(ctx, photoId, otherId);
   });
 }
 
 export async function unpairPhotoAction(projectId: string, photoId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, () => unpairPhoto(ctx, photoId));
 }
 
@@ -64,14 +65,14 @@ export async function deletePhotoAction(projectId: string, photoId: string): Pro
 }
 
 export async function saveAnnotationsAction(projectId: string, photoId: string, shapes: unknown): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, async () => {
     await saveAnnotations(ctx, photoId, shapes);
   });
 }
 
 export async function clearAnnotationsAction(projectId: string, photoId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return run(projectId, () => clearAnnotations(ctx, photoId));
 }
 

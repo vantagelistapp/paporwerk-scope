@@ -1,3 +1,4 @@
+import { requirePermission } from "@/server/auth/session";
 import { canEdit } from "@/server/context";
 import { getPricingWorkspace } from "@/server/services/estimates";
 import { PricingWorkspace, type PricingActions } from "@/components/pricing/pricing-workspace";
@@ -9,6 +10,7 @@ export const metadata = { title: "Pricing" };
 
 export default async function PricingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await requirePermission("pricing.view");
   const { ctx } = await loadProject(id);
   const ws = await getPricingWorkspace(ctx, id);
   const actions: PricingActions = {

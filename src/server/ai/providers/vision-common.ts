@@ -20,7 +20,7 @@ export function visionUserText(context?: { location?: string; trade?: string }):
   return parts.join(" ");
 }
 
-const ResultSchema = z.object({
+export const VisionResultSchema = z.object({
   description: z.string().trim().min(1).max(2000),
   tags: z.array(z.string()).max(30).optional().default([]),
   caveats: z.array(z.string()).max(20).optional().default([]),
@@ -32,6 +32,6 @@ export function parseVisionJson(text: string): PhotoDescriptionResult {
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("Vision provider returned no JSON");
-  const parsed = ResultSchema.parse(JSON.parse(cleaned.slice(start, end + 1)));
+  const parsed = VisionResultSchema.parse(JSON.parse(cleaned.slice(start, end + 1)));
   return { description: parsed.description, tags: parsed.tags.map(String), caveats: parsed.caveats.map(String) };
 }

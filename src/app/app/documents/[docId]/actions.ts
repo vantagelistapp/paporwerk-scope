@@ -5,6 +5,7 @@ import { requireCtx } from "@/server/auth/session";
 import { toResult, type ActionResult } from "@/server/action";
 import { approveRevision, prepareExportRevision, regenerate, type ExportToggles } from "@/server/services/documents";
 import { createShareLink, revokeShareLink } from "@/server/services/sharing";
+import { createSignatureRequest, resendSignatureRequest, revokeSignatureRequest, revokeSignedPublicAccess } from "@/server/services/signatures";
 import { env } from "@/server/env";
 
 function reval(docId: string) {
@@ -66,5 +67,53 @@ export async function prepareExportAction(docId: string, revisionId: string, tog
     const r = await prepareExportRevision(ctx, docId, revisionId, toggles);
     if (r.created) reval(docId);
     return r;
+  });
+}
+
+/* ───────────── Client e-signature ───────────── */
+
+function revalSignature(docId: string, projectId?: string) {
+  reval(docId);
+  if (projectId) revalidatePath(`/app/projects/${projectId}/documents`);
+}
+
+export async function requestSignatureAction(
+  docId: string,
+  revisionId: string,
+  input: { signerName: string; signerEmail: string; signerPhone: string; message: string; expiresInDays: number | null },
+): Promise<ActionResult<{ url: string; requestId: string }>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const { path, request } = await createSignatureRequest(ctx, revisionId, input);
+    revalSignature(docId, request.projectId);
+    return { url: `${await origin()}${path}`, requestId: request.id };
+  });
+}
+
+export async function resendSignatureAction(docId: string, requestId: string, expiresInDays: number | null): Promise<ActionResult<{ url: string; requestId: string }>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const { path, request } = await resendSignatureRequest(ctx, requestId, { expiresInDays });
+    revalSignature(docId, request.projectId);
+    return { url: `${await origin()}${path}`, requestId: request.id };
+  });
+}
+
+export async function revokeSignatureAction(docId: string, requestId: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const r = await revokeSignatureRequest(ctx, requestId);
+    revalSignature(docId, r.projectId);
+    return null;
+  });
+}
+
+/** Ends the signer's link access to a signed copy (before the 30-day window closes). Evidence is unchanged. */
+export async function revokeSignedLinkAction(docId: string, requestId: string): Promise<ActionResult<null>> {
+  return toResult(async () => {
+    const ctx = await requireCtx();
+    const r = await revokeSignedPublicAccess(ctx, requestId);
+    revalSignature(docId, r.projectId);
+    return null;
   });
 }

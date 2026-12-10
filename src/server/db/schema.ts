@@ -64,9 +64,34 @@ export const organizations = pgTable("organizations", {
   currency: text("currency").notNull().default("USD"),
   // Hard AI spend ceiling override in micro-USD per month (null = plan default)
   aiMonthlyLimitMicros: bigint("ai_monthly_limit_micros", { mode: "number" }),
+  /** Owner/admin opt-in for paid AI drafting. Also needs AI_DRAFTING_ENABLED + a provider key (global kill switch). */
+  aiDraftingEnabled: boolean("ai_drafting_enabled").notNull().default(false),
+  /**
+   * Billing (Stripe, see src/server/billing). `plan` above stays the single enforced value;
+   * these columns record WHY it is what it is. planSource: "subscription" (kept in sync by
+   * webhooks) | "operator" (comped via scripts/set-plan.ts) | null (default free).
+   */
+  planSource: text("plan_source"),
+  stripeCustomerId: text("stripe_customer_id"),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  /** Plan the subscription pays for (may differ from `plan` after a past-due downgrade). */
+  subscriptionPlan: text("subscription_plan"),
+  /** trialing | active | past_due | unpaid | canceled | incomplete | incomplete_expired | paused */
+  subscriptionStatus: text("subscription_status"),
+  subscriptionInterval: text("subscription_interval"), // month | year
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  /** First failed payment of the current delinquency; features downgrade after the grace period. */
+  pastDueSince: timestamp("past_due_since", { withTimezone: true }),
+  /** Stripe `event.created` of the last applied subscription change (drops out-of-order events). */
+  subscriptionSyncedAt: timestamp("subscription_synced_at", { withTimezone: true }),
+  /** When this org first got a Stripe subscription (any status). Set once; free trials are only offered while null. */
+  firstSubscribedAt: timestamp("first_subscribed_at", { withTimezone: true }),
+  /** Last Checkout Session we created; expired before a new one is started so two checkouts can't both complete. */
+  lastCheckoutSessionId: text("last_checkout_session_id"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId)]);
 
 export const users = pgTable(
   "users",
@@ -74,9 +99,12 @@ export const users = pgTable(
     id: id(),
     email: text("email").notNull(),
     name: text("name").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** Null for accounts that only sign in with Apple/Google (see userIdentities). */
+    passwordHash: text("password_hash"),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     themePreference: text("theme_preference").default("system"),
+    /** Org the person last signed in to / switched to / joined. Preferred at login while the membership exists. */
+    lastOrgId: uuid("last_org_id").references(() => organizations.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -91,10 +119,54 @@ export const memberships = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    role: text("role").notNull().default("member"), // owner | admin | member | viewer
+    role: text("role").notNull().default("member"), // owner | admin | member (Estimator) | field_tech | viewer
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("memberships_org_user_uq").on(t.orgId, t.userId)],
+);
+
+/**
+ * Project crew assignments ("project sharing"). Field techs only see projects they're assigned to;
+ * owners/admins/estimators/viewers see every project regardless. Tenant-scoped (orgId).
+ */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("project_members_project_user_uq").on(t.projectId, t.userId), index("project_members_org_user_idx").on(t.orgId, t.userId)],
+);
+
+/**
+ * Team invitations: a single-use link (raw token only in the link; sha256 at rest), expires after
+ * 7 days, role preselected. Accepting creates the membership (and the account if needed).
+ */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    orgId: orgRef(),
+    email: text("email").notNull(),
+    role: text("role").notNull(), // Role (never "owner")
+    tokenHash: text("token_hash").notNull(),
+    invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("invitations_token_uq").on(t.tokenHash), index("invitations_org_idx").on(t.orgId, t.createdAt)],
 );
 
 export const sessions = pgTable(
@@ -116,6 +188,23 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/** External sign-in identities (Sign in with Apple / Google) linked to a user. Not tenant-scoped: belongs to the user. */
+export const userIdentities = pgTable(
+  "user_identities",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(), // google | apple
+    subject: text("subject").notNull(), // provider's stable `sub`
+    email: text("email"), // email the provider reported at link time (may be an Apple private-relay address)
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("user_identities_provider_subject_uq").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
+);
+
 export const passwordResets = pgTable("password_resets", {
   id: text("id").primaryKey(), // sha256(token)
   userId: uuid("user_id")
@@ -123,6 +212,10 @@ export const passwordResets = pgTable("password_resets", {
     .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
+  /** Admin/owner who generated a one-time reset link from the Team screen (null = self-service email). */
+  issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+  /** Org the issuing admin acted in (audit context). */
+  issuedOrgId: uuid("issued_org_id").references(() => organizations.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
@@ -288,6 +381,8 @@ export const transcripts = pgTable(
     processingError: text("processing_error"),
     processedAt: timestamp("processed_at", { withTimezone: true }),
     processingMeta: jsonb("processing_meta"), // { engine, clarifications: {scopeItemId|null, question}[] }
+    /** Who captured it (typed note author, or the recording's author). Field techs may only change their own. */
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -391,12 +486,66 @@ export const changeOrders = pgTable(
     reasonDetail: text("reason_detail"),
     description: text("description"),
     scheduleImpactDays: integer("schedule_impact_days"),
-    status: text("status").notNull().default("draft"), // draft | issued | acknowledged | declined | void
+    // draft | issued ("Sent") | acknowledged (client reviewed, NOT approved) | approved | declined | void
+    status: text("status").notNull().default("draft"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    /** client_signature | internal (owner/admin-approved, no client signature) | paper (client signed outside the app) */
+    approvalMethod: text("approval_method"),
+    approvalNote: text("approval_note"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** Price locked at approval (decimal strings; signed: credits negative). */
+    approvedSubtotal: money("approved_subtotal"),
+    approvedTax: money("approved_tax"),
+    approvedTotal: money("approved_total"),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    voidReason: text("void_reason"),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number)],
+);
+
+/**
+ * Contract baseline: the approved scope items + price snapshot captured when a Scope of Work
+ * revision is approved (source "approved") or client-signed (source "signed"). One ACTIVE row per
+ * project; older rows are kept as "superseded". A signed baseline is locked: later SOW approvals
+ * do not replace it (changes go through change orders).
+ */
+export const contractBaselines = pgTable(
+  "contract_baselines",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id").references(() => documents.id, { onDelete: "set null" }),
+    revisionId: uuid("revision_id").references(() => documentRevisions.id, { onDelete: "set null" }),
+    revisionCode: text("revision_code"),
+    source: text("source").notNull().default("approved"), // approved | signed
+    status: text("status").notNull().default("active"), // active | superseded
+    items: jsonb("items").notNull(), // BaselineItem[] (src/lib/calc/contract.ts)
+    settings: jsonb("settings").notNull(), // PricingSettings used for the snapshot
+    currency: text("currency").notNull().default("USD"),
+    subtotal: money("subtotal").notNull().default("0"),
+    discount: money("discount").notNull().default("0"),
+    tax: money("tax").notNull().default("0"),
+    total: money("total").notNull().default("0"),
+    pricedCount: integer("priced_count").notNull().default(0),
+    itemCount: integer("item_count").notNull().default(0),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    capturedBy: uuid("captured_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("contract_baselines_project_idx").on(t.orgId, t.projectId),
+    uniqueIndex("contract_baselines_active_uq").on(t.projectId).where(sql`status = 'active'`),
+  ],
 );
 
 export const scopeItems = pgTable(
@@ -448,6 +597,18 @@ export const scopeItems = pgTable(
     // Change-order credit line (work removed from contract scope). Priced positively by the
     // engine and subtracted from totals (src/lib/calc/signed.ts). Always false for base scope.
     isCredit: boolean("is_credit").notNull().default(false),
+    /** Change-order lines only: add | remove | modify (relative to the contract baseline). */
+    coChange: text("co_change"),
+    /** Change-order lines only: the base-scope / baseline item this line changes or was copied from. */
+    sourceItemId: uuid("source_item_id"),
+    /** Change-order "modify" lines: baseline quantity; the line's quantity is |new − baseline|. */
+    baselineQuantity: qty("baseline_quantity"),
+    /** Set when the item was produced by "Draft scope" (an unapproved suggestion until userConfirmedAt). */
+    draftRunId: uuid("draft_run_id").references(() => aiDraftRuns.id, { onDelete: "set null" }),
+    /** Extractor confidence 0..1 for drafted items (null for manual/template items). */
+    draftConfidence: numeric("draft_confidence", { precision: 4, scale: 3 }),
+    /** Drafted suggestions only: untouched per-capture items this suggestion replaces once accepted (string[]). */
+    draftReplaces: jsonb("draft_replaces"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -492,10 +653,11 @@ export const measurements = pgTable(
     source: text("source").notNull().default("manual"), // manual | spoken | derived | cutlist
     status: text("status").notNull().default("confirmed"), // confirmed | approximate | needs_verification
     rawText: text("raw_text"),
+    clientId: text("client_id"), // idempotency key from the offline capture queue
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId)],
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId)],
 );
 
 export const estimates = pgTable(
@@ -570,11 +732,30 @@ export const templates = pgTable(
     description: text("description"),
     items: jsonb("items").notNull(), // TemplateItem[]
     systemKey: text("system_key"), // stable key for system templates
+    /** Org templates duplicated from a system template: that template's key (library grouping). */
+    sourceSystemKey: text("source_system_key"),
+    /** System templates: CATALOGUE_VERSION that last wrote this row (older builds never overwrite newer content). */
+    catalogueVersion: integer("catalogue_version"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   // Lane G (additive): one row per system template key (org templates have system_key = null)
   (t) => [index("templates_org_idx").on(t.orgId), uniqueIndex("templates_system_key_uq").on(t.systemKey)],
+);
+
+/** Per-org template usage (system templates are shared rows, so counts live here). */
+export const templateUsage = pgTable(
+  "template_usage",
+  {
+    orgId: orgRef(),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => templates.id, { onDelete: "cascade" }),
+    useCount: integer("use_count").notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.templateId] }), index("template_usage_recent_idx").on(t.orgId, t.lastUsedAt)],
 );
 
 export const savedPhrases = pgTable(
@@ -634,6 +815,11 @@ export const documentRevisions = pgTable(
     approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     changeSummary: text("change_summary"),
+    /** Set once a client e-signature is completed for this exact revision (locks it; edits need a new revision + signature). */
+    clientSignedAt: timestamp("client_signed_at", { withTimezone: true }),
+    signatureRequestId: uuid("signature_request_id"),
+    /** Scope of Work revisions: internal pricing inputs + line totals of the snapshot items at revision time (not shown to clients). */
+    pricingInputs: jsonb("pricing_inputs"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
@@ -682,6 +868,66 @@ export const acknowledgments = pgTable(
   (t) => [index("acknowledgments_revision_idx").on(t.revisionId)],
 );
 
+/**
+ * Client e-signature requests. One request = one signer for one exact approved revision
+ * (bound by snapshotSha256). The raw token lives only in the URL; we store sha256 like share links.
+ * Status: pending → signed | declined | revoked (expiry is derived from expiresAt).
+ */
+export const signatureRequests = pgTable(
+  "signature_requests",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    revisionId: uuid("revision_id")
+      .notNull()
+      .references(() => documentRevisions.id, { onDelete: "cascade" }),
+    snapshotSha256: text("snapshot_sha256").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    status: text("status").notNull().default("pending"), // pending | signed | declined | revoked
+    signerName: text("signer_name").notNull(),
+    signerEmail: text("signer_email"),
+    signerPhone: text("signer_phone"),
+    message: text("message"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    viewCount: integer("view_count").notNull().default(0),
+    firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    linkIssuedAt: timestamp("link_issued_at", { withTimezone: true }).notNull().defaultNow(),
+    // Evidence (set when signed / declined)
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    declineReason: text("decline_reason"),
+    typedName: text("typed_name"),
+    signatureKey: text("signature_key"),
+    signatureSha256: text("signature_sha256"),
+    consentVersion: text("consent_version"),
+    consentText: text("consent_text"),
+    signerIp: text("signer_ip"),
+    signerUserAgent: text("signer_user_agent"),
+    signerTimezone: text("signer_timezone"),
+    originalPdfSha256: text("original_pdf_sha256"),
+    signedPdfKey: text("signed_pdf_key"),
+    signedPdfSha256: text("signed_pdf_sha256"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("signature_requests_token_uq").on(t.tokenHash),
+    index("signature_requests_doc_idx").on(t.orgId, t.documentId),
+    index("signature_requests_project_idx").on(t.orgId, t.projectId),
+    // At most one open or completed signature per revision.
+    uniqueIndex("signature_requests_revision_active_uq").on(t.revisionId).where(sql`status in ('pending', 'signed')`),
+  ],
+);
+
 /* ───────────────────────────── Platform ───────────────────────────── */
 
 export const auditEvents = pgTable(
@@ -711,10 +957,45 @@ export const aiUsage = pgTable(
     operation: text("operation").notNull(), // transcribe | extract | describe_photo
     units: numeric("units", { precision: 14, scale: 4 }).notNull().default("0"), // seconds / tokens / images
     costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0), // estimated micro-USD
-    status: text("status").notNull().default("ok"), // ok | blocked | failed
+    status: text("status").notNull().default("ok"), // ok | blocked | failed | reserved (paid call in flight)
     createdAt: createdAt(),
   },
   (t) => [index("ai_usage_org_month_idx").on(t.orgId, t.createdAt)],
+);
+
+/**
+ * One "Draft scope" run (project or walkthrough). Executed by the Postgres job queue ("ai.draft");
+ * progress is polled by the scope screen. Paid usage itself is recorded in ai_usage by metered().
+ */
+export const aiDraftRuns = pgTable(
+  "ai_draft_runs",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    walkthroughId: uuid("walkthrough_id").references(() => walkthroughs.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("queued"), // queued | running | done | failed
+    requestedMode: text("requested_mode").notNull().default("rules"), // rules | ai (what the UI promised at start)
+    engine: text("engine"), // what actually ran: "rules@1" | "anthropic:<model>" | mixed "anthropic:<model>+rules@1"
+    fallbackReason: text("fallback_reason"),
+    includePhotos: boolean("include_photos").notNull().default(false),
+    estimateMicros: bigint("estimate_micros", { mode: "number" }).notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    progress: jsonb("progress"), // { step, total, label }
+    summary: jsonb("summary"), // { sources, items, highConfidence, fieldChecks, dropped, kept, replaced }
+    error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("ai_draft_runs_project_idx").on(t.orgId, t.projectId, t.createdAt),
+    // At most one queued/running run per project: a double tap can't start two paid runs.
+    uniqueIndex("ai_draft_runs_active_uq").on(t.projectId).where(sql`status in ('queued', 'running')`),
+  ],
 );
 
 export const orgCounters = pgTable(
@@ -752,3 +1033,18 @@ export const rateLimits = pgTable("rate_limits", {
   count: integer("count").notNull().default(0),
   resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
 });
+
+/** Stripe webhook events already applied (idempotency). Stored in the same transaction as their effects. */
+export const billingEvents = pgTable(
+  "billing_events",
+  {
+    id: text("id").primaryKey(), // Stripe event id (evt_…)
+    type: text("type").notNull(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "set null" }),
+    /** applied | ignored (no matching org / not relevant) */
+    outcome: text("outcome").notNull().default("applied"),
+    stripeCreatedAt: timestamp("stripe_created_at", { withTimezone: true }),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("billing_events_org_idx").on(t.orgId, t.processedAt)],
+);

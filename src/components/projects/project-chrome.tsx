@@ -38,9 +38,11 @@ type View = "menu" | "overview" | "walkthroughs" | "areas";
  * centered project name, ⋯ menu). On sub-pages it is a compact bar (back to parent + title + ⋯).
  * The ⋯ menu is a sheet with the project overview and every project section.
  */
-export function ProjectChrome({ projectId, name, overview, walkthroughs, areas, counts }: {
+export function ProjectChrome({ projectId, name, overview, walkthroughs, areas, counts, hiddenSections = [] }: {
   projectId: string;
   name: string;
+  /** Sections the viewer may not open (e.g. pricing, change-orders, documents for field techs). */
+  hiddenSections?: string[];
   overview: ReactNode;
   walkthroughs: ReactNode;
   areas: ReactNode;
@@ -85,7 +87,7 @@ export function ProjectChrome({ projectId, name, overview, walkthroughs, areas, 
     { href: `${base}/activity`, label: "Activity", icon: Activity },
     { href: `${base}/scope`, label: "Edit scope (table)", icon: Table2 },
     { href: `${base}/photos`, label: "Manage photos", icon: Images },
-  ];
+  ].filter((l) => !hiddenSections.includes(l.href.slice(base.length + 1)));
   const row = "flex min-h-13 w-full items-center gap-3 px-4 py-3 text-left text-[15px] hover:bg-surface-2";
 
   return (

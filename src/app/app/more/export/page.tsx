@@ -1,7 +1,7 @@
 import { Download, FileArchive, FileJson, FileSpreadsheet, Image as ImageIcon, ShieldCheck } from "lucide-react";
 import { Card, CardBody, CardHeader, PageHeader } from "@/components/ui";
 import { buttonClass } from "@/components/ui/button";
-import { requireSession } from "@/server/auth/session";
+import { requirePermission } from "@/server/auth/session";
 import { ROLE_RANK } from "@/lib/contracts/domain";
 import { exportSummary } from "@/server/services/exports";
 
@@ -10,7 +10,7 @@ export const metadata = { title: "Export data" };
 const mb = (b: number) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(b < 10 * 1048576 ? 1 : 0)} MB`);
 
 export default async function ExportPage() {
-  const s = await requireSession();
+  const s = await requirePermission("org.view");
   const isAdmin = ROLE_RANK[s.role] >= ROLE_RANK.admin;
   const sum = await exportSummary(s.ctx);
   const tooBig = sum.mediaBytes > sum.maxBytes;

@@ -15,6 +15,83 @@
       "when": 1796546417637,
       "tag": "0001_ui_redesign",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796834669254,
+      "tag": "0002_oauth_identities",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796835657804,
+      "tag": "0003_offline_measurements",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796837836072,
+      "tag": "0004_client_esignature",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796839196013,
+      "tag": "0005_ai_drafting",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796840741544,
+      "tag": "0006_change_order_contract",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796842088798,
+      "tag": "0007_billing_stripe",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796843286815,
+      "tag": "0008_ai_co_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796843332058,
+      "tag": "0009_team_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796844871829,
+      "tag": "0010_template_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796846292615,
+      "tag": "0011_team_billing_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796847181152,
+      "tag": "0012_template_fixes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,10 +1,10 @@
 import "server-only";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/server/db";
+import { db, type DbOrTx } from "@/server/db";
 import { areas, measurements, observations, projects, scopeItems } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertRole } from "@/server/context";
+import { assertCan, assertOwnCapture, assertRole, can } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
 import { invalid, notFound } from "@/server/errors";
@@ -52,15 +52,21 @@ export type MeasurementInputT = z.input<typeof MeasurementInput>;
  * `evaluateFormula` and the user's raw inputs are preserved verbatim; otherwise the
  * direct value + unit (known UnitCode or a custom label) is stored.
  */
-export async function createMeasurement(ctx: OrgContext, projectId: string, input: MeasurementInputT): Promise<MeasurementRow> {
+export async function createMeasurement(
+  ctx: OrgContext,
+  projectId: string,
+  input: MeasurementInputT,
+  opts: { clientId?: string | null; tx?: DbOrTx } = {},
+): Promise<MeasurementRow> {
   assertRole(ctx, "member");
-  await owned(ctx, projects, projectId, "Project");
+  const tx = opts.tx ?? db;
+  await owned(ctx, projects, projectId, "Project", tx);
   const d = MeasurementInput.parse(input);
-  const area = await ownedOrNull(ctx, areas, d.areaId, "Area");
+  const area = await ownedOrNull(ctx, areas, d.areaId, "Area", tx);
   if (area && area.projectId !== projectId) throw notFound("Area");
-  const item = await ownedOrNull(ctx, scopeItems, d.scopeItemId, "Scope item");
+  const item = await ownedOrNull(ctx, scopeItems, d.scopeItemId, "Scope item", tx);
   if (item && item.projectId !== projectId) throw notFound("Scope item");
-  const obs = await ownedOrNull(ctx, observations, d.observationId, "Observation");
+  const obs = await ownedOrNull(ctx, observations, d.observationId, "Observation", tx);
   if (obs && obs.projectId !== projectId) throw notFound("Observation");
 
   let value: string, unit: string, formula: string | null = null, inputs: Record<string, string> | null = null, label: string;
@@ -86,7 +92,7 @@ export async function createMeasurement(ctx: OrgContext, projectId: string, inpu
   }
   if (value.split(".")[0].length > 10) throw invalid("Measurement is too large");
 
-  const [row] = await db
+  const [row] = await tx
     .insert(measurements)
     .values({
       orgId: ctx.orgId,
@@ -102,11 +108,123 @@ export async function createMeasurement(ctx: OrgContext, projectId: string, inpu
       source: d.source ?? (formula ? "derived" : "manual"),
       status: d.status,
       rawText: d.rawText,
+      clientId: opts.clientId ?? null,
       createdBy: ctx.userId,
     })
     .returning();
-  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit });
+  await audit(ctx, "measurement.create", { type: "measurement", id: row.id }, { projectId, formula, value, unit, ...(opts.clientId ? { clientId: opts.clientId } : {}) }, tx);
   return row;
+}
+
+/* ─────────── offline queue capture (POST /api/capture/measurement) ─────────── */
+
+/** Client idempotency keys from the offline queue: UUIDs or other short url-safe tokens. */
+const QueueClientId = z.string().trim().min(8, "Invalid client id").max(100, "Invalid client id").regex(/^[A-Za-z0-9_-]+$/, "Invalid client id");
+
+export const QueuedMeasurementInput = z.object({
+  projectId: z.string().uuid("Invalid project"),
+  clientId: QueueClientId,
+  /** Current capture area (ignored when the measurement is applied to a scope item, like the capture screen). */
+  areaId: optId,
+  measurement: MeasurementInput,
+  applyTo: z
+    .object({ itemId: z.string().uuid("Invalid scope item"), wastePct: z.string().max(40).optional(), roundUpTo: z.string().max(40).optional() })
+    .nullable()
+    .optional(),
+});
+export type QueuedMeasurementInputT = z.input<typeof QueuedMeasurementInput>;
+
+export interface QueuedMeasurementResult {
+  measurement: MeasurementRow;
+  item: ScopeItemRow | null;
+  /** True when an `applyTo` was dropped because the person can't edit scope (field techs): saved unapplied. */
+  applySkipped?: boolean;
+  /** True when this clientId was already recorded (offline queue replay) — nothing new was written. */
+  duplicate: boolean;
+}
+
+function isUniqueViolation(e: unknown): boolean {
+  for (let cur: unknown = e, i = 0; cur && i < 4; i++) {
+    if (typeof cur === "object" && cur !== null && (cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+async function byClientId(ctx: OrgContext, clientId: string) {
+  const [hit] = await db.select().from(measurements).where(inOrg(ctx, measurements, eq(measurements.clientId, clientId))).limit(1);
+  return hit ?? null;
+}
+
+/** Fields of a replayed payload that differ materially from the row recorded for its clientId. */
+export function queuedReplayMismatch(hit: MeasurementRow, d: z.output<typeof QueuedMeasurementInput>): string[] {
+  const diff: string[] = [];
+  const m = d.measurement;
+  if ("formula" in m) {
+    if (hit.formula !== m.formula) diff.push("formula");
+    const want: Record<string, string> = {};
+    for (const [k, v] of Object.entries(m.inputs)) if (v.trim() !== "") want[k] = v.trim();
+    const have = (hit.inputs as Record<string, string> | null) ?? {};
+    const keys = new Set([...Object.keys(want), ...Object.keys(have)]);
+    if ([...keys].some((k) => want[k] !== have[k])) diff.push("inputs");
+  } else {
+    if (hit.formula) diff.push("formula");
+    if (Number(hit.value) !== Number(m.value)) diff.push("value");
+    if (hit.unit !== m.unit.toLowerCase()) diff.push("unit");
+  }
+  if (hit.status !== m.status) diff.push("status");
+  if (d.applyTo && hit.scopeItemId !== d.applyTo.itemId) diff.push("applyTo");
+  return diff;
+}
+
+/**
+ * Records a measurement captured through the offline queue. Idempotent per (org, clientId),
+ * enforced by the `measurements_client_uq` unique index: a replay returns the existing row with
+ * `duplicate: true` and never re-applies it. The insert and the optional apply-to-item run in ONE
+ * transaction, so a retry after a failure never finds a recorded-but-unapplied measurement. A
+ * replay whose payload differs materially from the recorded one is still a duplicate (no second
+ * write) but is logged and audited as `measurement.replay_mismatch`.
+ */
+export async function captureQueuedMeasurement(ctx: OrgContext, input: QueuedMeasurementInputT): Promise<QueuedMeasurementResult> {
+  assertRole(ctx, "member");
+  const parsed = QueuedMeasurementInput.parse(input);
+  await owned(ctx, projects, parsed.projectId, "Project");
+  // Field techs can't change priced scope items. Their queued "apply" is saved as a plain
+  // measurement (tagged with the area) instead of being rejected, so nothing captured offline is lost.
+  const applySkipped = !!parsed.applyTo && !can(ctx, "scope.edit");
+  const d = applySkipped ? { ...parsed, applyTo: null } : parsed;
+  const duplicate = async (hit: MeasurementRow): Promise<QueuedMeasurementResult> => {
+    if (hit.projectId !== d.projectId) throw invalid("This measurement id was already used for a different project.");
+    const diff = queuedReplayMismatch(hit, d);
+    if (diff.length) {
+      console.warn(`Offline measurement replay ${d.clientId} differs from the recorded capture (${diff.join(", ")}); keeping the original.`);
+      await audit(ctx, "measurement.replay_mismatch", { type: "measurement", id: hit.id }, { projectId: hit.projectId, clientId: d.clientId, fields: diff });
+    }
+    return { measurement: hit, item: null, duplicate: true };
+  };
+  const hit = await byClientId(ctx, d.clientId);
+  if (hit) return duplicate(hit);
+  if (d.applyTo) {
+    const target = await owned(ctx, scopeItems, d.applyTo.itemId, "Scope item");
+    if (target.projectId !== d.projectId) throw notFound("Scope item");
+    await assertItemEditable(ctx, target);
+    ApplyMeasurementOptions.parse({ wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo });
+  }
+  try {
+    const { m, item } = await db.transaction(async (tx) => {
+      const m = await createMeasurement(ctx, d.projectId, { ...d.measurement, areaId: d.applyTo ? null : d.areaId, scopeItemId: d.applyTo?.itemId ?? null }, { clientId: d.clientId, tx });
+      const item = d.applyTo ? await applyMeasurementToItem(ctx, m.id, d.applyTo.itemId, { wastePct: d.applyTo.wastePct, roundUpTo: d.applyTo.roundUpTo }, tx) : null;
+      return { m, item };
+    });
+    if (applySkipped) await audit(ctx, "measurement.apply_skipped", { type: "measurement", id: m.id }, { projectId: m.projectId, scopeItemId: parsed.applyTo!.itemId, reason: "scope.edit" });
+    return { measurement: item ? { ...m, scopeItemId: item.id } : m, item, duplicate: false, ...(applySkipped ? { applySkipped } : {}) };
+  } catch (e) {
+    if (isUniqueViolation(e)) {
+      const again = await byClientId(ctx, d.clientId);
+      if (again) return duplicate(again);
+    }
+    throw e;
+  }
 }
 
 export async function listMeasurements(ctx: OrgContext, projectId: string, filter: { areaId?: string | null; scopeItemId?: string | null } = {}) {
@@ -137,6 +255,7 @@ export async function getMeasurement(ctx: OrgContext, id: string) {
 export async function deleteMeasurement(ctx: OrgContext, id: string) {
   assertRole(ctx, "member");
   const m = await owned(ctx, measurements, id, "Measurement");
+  assertOwnCapture(ctx, m.createdBy, "measurements");
   await db.delete(measurements).where(inOrg(ctx, measurements, eq(measurements.id, id)));
   await audit(ctx, "measurement.delete", { type: "measurement", id }, { projectId: m.projectId, label: m.label, value: m.value, unit: m.unit });
 }
@@ -158,10 +277,12 @@ export async function applyMeasurementToItem(
   measurementId: string,
   scopeItemId: string,
   opts: { wastePct?: string | number | null; roundUpTo?: string | number | null } = {},
+  outer?: DbOrTx,
 ): Promise<ScopeItemRow> {
   assertRole(ctx, "member");
-  const m = await owned(ctx, measurements, measurementId, "Measurement");
-  const item = await owned(ctx, scopeItems, scopeItemId, "Scope item");
+  assertCan(ctx, "scope.edit", "Only estimators and admins can apply measurements to scope items.");
+  const m = await owned(ctx, measurements, measurementId, "Measurement", outer);
+  const item = await owned(ctx, scopeItems, scopeItemId, "Scope item", outer);
   if (item.projectId !== m.projectId) throw notFound("Scope item");
   await assertItemEditable(ctx, item);
   const o = ApplyMeasurementOptions.parse(opts);
@@ -184,7 +305,7 @@ export async function applyMeasurementToItem(
   const trace: TraceRef[] = prevTrace.some((t) => t.kind === "measurement" && t.measurementId === m.id) ? prevTrace : [...prevTrace, { kind: "measurement", measurementId: m.id }];
   const flags = dropReviewFlags(item, (f) => f.code.startsWith("quantity_"));
 
-  const [row] = await db.transaction(async (tx) => {
+  const [row] = await (outer ?? db).transaction(async (tx) => {
     const r = await tx
       .update(scopeItems)
       .set({

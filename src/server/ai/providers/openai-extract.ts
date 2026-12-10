@@ -2,6 +2,7 @@ import "server-only";
 import type { ExtractionProvider } from "@/lib/contracts/ai";
 import type { ExtractionInput, ExtractionResult } from "@/lib/contracts/extraction";
 import { env } from "@/server/env";
+import { afterBilling, PaidCallError } from "@/server/ai/paid-error";
 import { EXTRACTION_SYSTEM_PROMPT, estimateTokens, extractionUserPrompt, parseExtractionJson } from "@/server/ai/rules/prompt";
 
 /**
@@ -14,7 +15,7 @@ export function openaiExtractionProvider(opts: { apiKey?: string; model?: string
   const doFetch = opts.fetchImpl ?? fetch;
   const pin = Number(process.env.OPENAI_EXTRACT_PRICE_IN) || 0.4;
   const pout = Number(process.env.OPENAI_EXTRACT_PRICE_OUT) || 1.6;
-  return {
+  const provider: ExtractionProvider = {
     id: `openai:${model}`,
     paid: true,
     estimateCostMicros(input: ExtractionInput) {
@@ -38,12 +39,20 @@ export function openaiExtractionProvider(opts: { apiKey?: string; model?: string
         signal: AbortSignal.timeout(90_000),
       });
       if (!res.ok) throw new Error(`OpenAI extraction failed (${res.status})`);
-      const body = (await res.json()) as { choices?: { message?: { content?: string; refusal?: string | null }; finish_reason?: string }[] };
+      // A 200 reply is billed: failures from here on carry the cost (usage when reported, else the estimate).
+      let body: { choices?: { message?: { content?: string; refusal?: string | null }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+      try {
+        body = (await res.json()) as typeof body;
+      } catch (e) {
+        throw new PaidCallError("OpenAI extraction reply could not be read", provider.estimateCostMicros(input), { cause: e });
+      }
+      const cost = body.usage ? Math.ceil((body.usage.prompt_tokens ?? 0) * pin + (body.usage.completion_tokens ?? 0) * pout) : provider.estimateCostMicros(input);
       const choice = body.choices?.[0];
-      if (choice?.message?.refusal) throw new Error("OpenAI declined the extraction request");
-      if (choice?.finish_reason === "length") throw new Error("OpenAI extraction output was truncated");
-      const parsed = parseExtractionJson(choice?.message?.content ?? "");
+      if (choice?.message?.refusal) throw new PaidCallError("OpenAI declined the extraction request", cost);
+      if (choice?.finish_reason === "length") throw new PaidCallError("OpenAI extraction output was truncated", cost);
+      const parsed = afterBilling(cost, () => parseExtractionJson(choice?.message?.content ?? ""));
       return { ...parsed, engine: `openai:${model}` } as ExtractionResult;
     },
   };
+  return provider;
 }

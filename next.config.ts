@@ -22,6 +22,9 @@ const csp = [
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
+  // Sign in with Apple/Google: the start route is a plain <a href> navigation (not a form), and
+  // Apple's form_post back to /api/auth/oauth/apple/callback is governed by Apple's page, not ours,
+  // so 'self' is sufficient. The callback's relay fallback posts to 'self' too.
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join("; ");
@@ -31,7 +34,11 @@ const nextConfig: NextConfig = {
   // Authenticated, DB-driven app: classic dynamic rendering (no Cache Components).
   cacheComponents: false,
   serverExternalPackages: ["sharp", "pdfkit", "pg"],
-  experimental: { serverActions: { bodySizeLimit: "30mb" } },
+  // Server Actions only carry form fields and small JSON (the largest is the public e-signature
+  // submit: a ≤700 KB PNG data URL). Every file upload (photos, audio, logo) goes through a route
+  // handler with its own streaming cap (readFormDataLimited), so keep this small: the limit applies
+  // to ANY action id an anonymous client posts, before the action's own auth runs.
+  experimental: { serverActions: { bodySizeLimit: "1mb" } },
   turbopack: {
     rules: {
       "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" },

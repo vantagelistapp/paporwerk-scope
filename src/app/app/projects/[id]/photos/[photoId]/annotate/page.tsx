@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { getPhoto, photoUrls } from "@/server/services/photos";
 import { AnnotationEditor } from "@/components/photos/annotation-editor";
@@ -19,7 +19,7 @@ export default async function AnnotatePhotoPage({ params }: { params: Promise<{ 
     throw e;
   }
   if (detail.photo.projectId !== project.id) notFound();
-  if (!canEdit(ctx)) redirect(`/app/projects/${project.id}/photos/${photoId}`);
+  if (!can(ctx, "capture")) redirect(`/app/projects/${project.id}/photos/${photoId}`);
   const { photo, annotation } = detail;
   return (
     <AnnotationEditor

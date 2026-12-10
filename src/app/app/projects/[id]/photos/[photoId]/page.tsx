@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { canEdit } from "@/server/context";
+import { can } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { getPhoto, listLinkableScopeItems, listPhotos, photoUrls, visionStatus } from "@/server/services/photos";
 import { PhotoDetailView, type PhotoDetailData } from "@/components/photos/photo-detail";
@@ -54,7 +54,7 @@ export default async function PhotoDetailPage({ params }: { params: Promise<{ id
     linkedPunchItems: detail.punchItems,
     scopeItems: scopeItems.map((s) => ({ id: s.id, proposedAction: s.proposedAction, locationLabel: s.locationLabel, isChangeOrder: !!s.changeOrderId })),
     vision: { configured: vision.configured, reason: vision.reason },
-    canEdit: canEdit(ctx),
+    canEdit: can(ctx, "capture"),
     prevId: idx > 0 ? all[idx - 1].id : null,
     nextId: idx >= 0 && idx < all.length - 1 ? all[idx + 1].id : null,
     position: idx >= 0 ? { index: idx + 1, total: all.length } : null,

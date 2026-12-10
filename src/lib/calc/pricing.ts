@@ -41,6 +41,11 @@ export interface PricingSettings {
   discountType?: "none" | "percent" | "amount";
   discountValue?: DecInput;
   taxBasis?: "taxable_items" | "materials_only";
+  /**
+   * Change orders only (priceSignedDocument): percent discount applied to CREDIT lines, i.e. the
+   * contract's discount ratio, so removed work is credited at the price the client actually agreed to.
+   */
+  creditDiscountPct?: DecInput;
 }
 
 export interface PricedLine {

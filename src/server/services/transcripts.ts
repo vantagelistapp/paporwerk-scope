@@ -4,12 +4,12 @@ import { z } from "zod";
 import { db } from "@/server/db";
 import { areas, observations, projects, recordings, scopeItems, transcripts, walkthroughs } from "@/server/db/schema";
 import type { OrgContext } from "@/server/context";
-import { assertRole } from "@/server/context";
+import { assertOwnCapture, assertRole, effectiveRole } from "@/server/context";
 import { inOrg, owned, ownedOrNull } from "@/server/tenancy";
 import { audit } from "@/server/audit";
 import { env } from "@/server/env";
 import { AppError, invalid } from "@/server/errors";
-import { metered } from "@/server/ai/metering";
+import { metered, paidAiAllowed } from "@/server/ai/metering";
 import { signedMediaUrl, storage } from "@/server/storage";
 import { OpenAITranscriptionProvider } from "@/server/ai/providers/openai-transcribe";
 import { processTranscript, type ProcessTranscriptResult } from "@/server/services/scope-extraction";
@@ -80,11 +80,14 @@ export async function createTranscript(ctx: OrgContext, input: z.input<typeof Cr
   }
   let walkthroughId = d.walkthroughId;
   let areaId = d.areaId;
+  // A transcript of a recording belongs to whoever recorded it; a typed note to its author.
+  let createdBy: string | null = ctx.userId;
   if (d.recordingId) {
     const rec = await owned(ctx, recordings, d.recordingId, "Recording");
     if (rec.projectId !== d.projectId) throw invalid("That recording belongs to a different project.");
     walkthroughId ??= rec.walkthroughId;
     areaId ??= rec.areaId;
+    createdBy = rec.createdBy;
   }
   await assertCaptureContext(ctx, d.projectId, walkthroughId, areaId);
   let t: Transcript;
@@ -104,6 +107,7 @@ export async function createTranscript(ctx: OrgContext, input: z.input<typeof Cr
         areaId,
         clientId: d.clientId ?? null,
         processingStatus: "pending",
+        createdBy,
       })
       .returning();
   } catch (e) {
@@ -129,6 +133,7 @@ function isUniqueViolation(e: unknown): boolean {
 export async function editTranscript(ctx: OrgContext, id: string, editedText: string): Promise<Transcript> {
   assertRole(ctx, "member");
   const cur = await owned(ctx, transcripts, id, "Transcript");
+  assertOwnCapture(ctx, cur.createdBy, "notes and transcripts");
   const text = z.string().trim().min(1, "Transcript can't be empty").max(MAX_TEXT, "Transcript is too long").parse(editedText);
   // Editing back to the exact original clears the edit (original is shown again, unmodified).
   const next = text === cur.originalText ? null : text;
@@ -159,6 +164,7 @@ export async function listTranscripts(ctx: OrgContext, projectId: string, opts: 
 export async function deleteTranscript(ctx: OrgContext, id: string) {
   assertRole(ctx, "member");
   const t = await owned(ctx, transcripts, id, "Transcript");
+  assertOwnCapture(ctx, t.createdBy, "notes and transcripts");
   await db.delete(transcripts).where(inOrg(ctx, transcripts, eq(transcripts.id, id)));
   await audit(ctx, "transcript.delete", { type: "transcript", id }, { projectId: t.projectId, provider: t.provider });
   return { id, projectId: t.projectId };
@@ -196,6 +202,14 @@ export async function transcribeRecording(
   const rec = await owned(ctx, recordings, recordingId, "Recording");
   const [existing] = await db.select().from(transcripts).where(inOrg(ctx, transcripts, eq(transcripts.recordingId, rec.id))).orderBy(desc(transcripts.createdAt)).limit(1);
   if (existing) return { status: "ok", transcript: existing };
+  if (provider.paid) {
+    // shared paid-AI gate (kill switch, org opt-in, caps); metered() re-checks it under a lock
+    const gate = await paidAiAllowed(ctx, { estimateMicros: provider.estimateCostMicros(rec.durationMs ? Math.ceil(rec.durationMs / 1000) : 0) });
+    if (!gate.allowed) {
+      await db.update(recordings).set({ status: "failed" }).where(inOrg(ctx, recordings, eq(recordings.id, rec.id)));
+      return { status: "failed", error: `${gate.reason ?? "Server transcription is not available."} Your recording is saved — type what you said instead.` };
+    }
+  }
 
   const setStatus = (status: string) => db.update(recordings).set({ status }).where(inOrg(ctx, recordings, eq(recordings.id, rec.id)));
   await setStatus("transcribing");
@@ -295,6 +309,7 @@ export async function captureTypedNote(ctx: OrgContext, input: z.input<typeof Ty
 export async function provideRecordingText(ctx: OrgContext, recordingId: string, text: string): Promise<{ transcript: Transcript; outcome: ProcessOutcome }> {
   assertRole(ctx, "member");
   const rec = await owned(ctx, recordings, recordingId, "Recording");
+  assertOwnCapture(ctx, rec.createdBy, "recordings");
   const [existing] = await db.select().from(transcripts).where(inOrg(ctx, transcripts, eq(transcripts.recordingId, rec.id))).orderBy(desc(transcripts.createdAt)).limit(1);
   const t = existing ? await editTranscript(ctx, existing.id, text) : await createTranscript(ctx, { projectId: rec.projectId, recordingId: rec.id, provider: "manual", text });
   if (!existing) await db.update(recordings).set({ status: "transcribed" }).where(inOrg(ctx, recordings, eq(recordings.id, rec.id)));
@@ -337,6 +352,8 @@ export interface CaptureFeedEntry {
     engine: string | null;
   } | null;
   items: FeedScopeItem[];
+  /** False when the viewer is a field tech and someone else captured it (no edit/delete). */
+  canModify: boolean;
   observationCount: number;
   /** Unattached clarification questions from extraction + per-item review questions. */
   questions: string[];
@@ -444,6 +461,8 @@ export async function listCaptureFeed(ctx: OrgContext, projectId: string, opts: 
     return [...new Set(qs)];
   };
 
+  const fieldTech = effectiveRole(ctx) === "field_tech";
+  const mayModify = (createdBy: string | null) => !fieldTech || createdBy === ctx.userId;
   const entries: CaptureFeedEntry[] = [];
   for (const r of recs) {
     const t = byRecording.get(r.id);
@@ -459,6 +478,7 @@ export async function listCaptureFeed(ctx: OrgContext, projectId: string, opts: 
       recording: { id: r.id, playbackUrl: signedMediaUrl(r.storageKey, { ttlSec: 4 * 3600 }), durationMs: r.durationMs, mimeType: r.mimeType, mode: r.mode, status: r.status },
       transcript: t ? shapeT(t) : null,
       items,
+      canModify: mayModify(r.createdBy),
       observationCount: t ? obsCount.get(t.id) ?? 0 : 0,
       questions: questionsFor(t, items),
     });
@@ -475,6 +495,7 @@ export async function listCaptureFeed(ctx: OrgContext, projectId: string, opts: 
       recording: null,
       transcript: shapeT(t),
       items,
+      canModify: mayModify(t.createdBy),
       observationCount: obsCount.get(t.id) ?? 0,
       questions: questionsFor(t, items),
     });

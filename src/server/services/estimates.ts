@@ -1,8 +1,9 @@
 import "server-only";
 import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/server/db";
-import { areas, changeOrders, estimates, measurements, organizations, projects, scopeItems } from "@/server/db/schema";
+import { db, type DbOrTx } from "@/server/db";
+import { areas, changeOrders, contractBaselines, estimates, measurements, organizations, projects, scopeItems } from "@/server/db/schema";
+import { dec } from "@/lib/calc/decimal";
 import type { OrgContext } from "@/server/context";
 import { assertRole } from "@/server/context";
 import { inOrg, owned } from "@/server/tenancy";
@@ -176,6 +177,48 @@ export interface ProjectPricing {
 }
 
 /**
+ * Pricing settings for CHANGE ORDERS: the contract's (active baseline's) settings, not the project's
+ * current estimate settings, so later estimate edits don't re-price the contract's change orders.
+ *  - a fixed-amount contract discount is NOT re-applied to each change order (adds get none);
+ *    a percent discount keeps applying to added work;
+ *  - credits are discounted by the contract's discount ratio (discount ÷ subtotal), so removed
+ *    work is credited at the price the client actually agreed to.
+ * Returns null when the project has no contract baseline (estimate settings are used then).
+ */
+export async function contractPricingSettings(ctx: Pick<OrgContext, "orgId">, projectId: string, q: DbOrTx = db): Promise<PricingSettings | null> {
+  const [b] = await q
+    .select({ settings: contractBaselines.settings, subtotal: contractBaselines.subtotal, discount: contractBaselines.discount })
+    .from(contractBaselines)
+    .where(inOrg(ctx, contractBaselines, eq(contractBaselines.projectId, projectId), eq(contractBaselines.status, "active")))
+    .limit(1);
+  if (!b || !b.settings || typeof b.settings !== "object") return null;
+  const s = b.settings as PricingSettings;
+  const subtotal = dec(b.subtotal);
+  const ratioPct = subtotal.isPositive() && dec(b.discount).isPositive() ? dec(b.discount).dividedBy(subtotal).times(100).toDecimalPlaces(6) : null;
+  return {
+    taxRatePct: s.taxRatePct ?? "0",
+    defaultMarkupPct: s.defaultMarkupPct ?? "0",
+    defaultWastePct: s.defaultWastePct ?? "0",
+    discountType: s.discountType === "percent" ? "percent" : "none",
+    discountValue: s.discountType === "percent" ? (s.discountValue ?? "0") : "0",
+    taxBasis: s.taxBasis === "materials_only" ? "materials_only" : "taxable_items",
+    ...(ratioPct ? { creditDiscountPct: ratioPct.toString() } : {}),
+  };
+}
+
+/**
+ * Locks a change order row (FOR UPDATE) inside `tx` and asserts it is still a draft. Every
+ * change-order line mutation takes this lock, and approval takes the same lock before pricing, so
+ * lines can't change between pricing and locking the approved total.
+ */
+export async function lockDraftChangeOrder(ctx: OrgContext, tx: DbOrTx, coId: string) {
+  const [co] = await tx.select().from(changeOrders).where(inOrg(ctx, changeOrders, eq(changeOrders.id, coId))).for("update");
+  if (!co) throw notFound("Change order");
+  if (co.status !== "draft") throw invalid(`Change order #${co.number} is ${co.status}; return it to draft to edit its lines.`);
+  return co;
+}
+
+/**
  * Prices a project's scope deterministically.
  *  - `changeOrderId` undefined/null → base scope only (scope_items.change_order_id IS NULL);
  *    a change-order id → only that change order's lines.
@@ -183,30 +226,36 @@ export interface ProjectPricing {
  *  - `includeUnpriced` → `items` also lists unpriced/excluded items with `priced: null`
  *    (in sort order), otherwise only priced items are returned.
  * Never writes: when no estimate row exists yet, organization defaults are used.
+ * Change-order lines are priced with the contract's settings (contractPricingSettings) when the
+ * project has a contract baseline.
  */
 export async function computeProjectPricing(
   ctx: OrgContext,
   projectId: string,
-  opts?: { changeOrderId?: string | null; includeUnpriced?: boolean },
+  opts?: { changeOrderId?: string | null; includeUnpriced?: boolean; tx?: DbOrTx },
 ): Promise<ProjectPricing> {
+  const q = opts?.tx ?? db;
   await owned(ctx, projects, projectId, "Project");
   const coId = opts?.changeOrderId ?? null;
   if (coId) {
     const co = await owned(ctx, changeOrders, coId, "Change order");
     if (co.projectId !== projectId) throw notFound("Change order");
   }
-  const [[est], d, rows] = await Promise.all([
-    db.select().from(estimates).where(inOrg(ctx, estimates, eq(estimates.projectId, projectId))).limit(1),
+  const [[est], d, rows, coSettings] = await Promise.all([
+    q.select().from(estimates).where(inOrg(ctx, estimates, eq(estimates.projectId, projectId))).limit(1),
     orgDefaults(ctx),
-    db
+    q
       .select()
       .from(scopeItems)
       .where(inOrg(ctx, scopeItems, eq(scopeItems.projectId, projectId), coId ? eq(scopeItems.changeOrderId, coId) : isNull(scopeItems.changeOrderId)))
       .orderBy(asc(scopeItems.sortOrder), asc(scopeItems.createdAt)),
+    coId ? contractPricingSettings(ctx, projectId, q) : Promise.resolve(null),
   ]);
-  const settings = est
-    ? estimateToSettings(est)
-    : estimateToSettings({ taxRatePct: d.tax ?? "0", defaultMarkupPct: d.markup ?? "0", defaultWastePct: d.waste ?? "0", discountType: "none", discountValue: "0", taxBasis: "taxable_items" });
+  const settings =
+    coSettings ??
+    (est
+      ? estimateToSettings(est)
+      : estimateToSettings({ taxRatePct: d.tax ?? "0", defaultMarkupPct: d.markup ?? "0", defaultWastePct: d.waste ?? "0", discountType: "none", discountValue: "0", taxBasis: "taxable_items" }));
   const priceable = rows.filter(isPriceable);
   // Base scope never carries credits, even if a stray flag exists.
   const result = priceSignedDocument(
@@ -267,6 +316,7 @@ export async function updateScopeItemPricing(ctx: OrgContext, itemId: string, in
   await assertItemEditable(ctx, item);
   const d = ScopeItemPricingInput.parse(input);
   if (d.isCredit !== undefined && !item.changeOrderId && d.isCredit) throw invalid("Only change order lines can be credits.");
+  if (item.coChange === "modify" && (d.quantity !== undefined || d.isCredit !== undefined)) throw invalid("This line changes a contract quantity. Edit its new quantity instead.");
 
   const patch: Partial<typeof scopeItems.$inferInsert> = { updatedAt: new Date(), updatedBy: ctx.userId };
   for (const k of ["pricingEnabled", "quantity", "unit", "quantityNote", "materialUnitCost", "laborUnitCost", "laborHours", "laborRate", "equipmentCost", "wastePct", "markupPct", "taxable", "isCredit"] as const) {
@@ -287,7 +337,11 @@ export async function updateScopeItemPricing(ctx: OrgContext, itemId: string, in
       patch.needsReview = f.needsReview;
     }
   }
-  const [row] = await db.update(scopeItems).set(patch).where(inOrg(ctx, scopeItems, eq(scopeItems.id, itemId))).returning();
+  const [row] = await db.transaction(async (tx) => {
+    // change-order lines: hold the change order's lock so an approval can't price around this edit
+    if (item.changeOrderId) await lockDraftChangeOrder(ctx, tx, item.changeOrderId);
+    return tx.update(scopeItems).set(patch).where(inOrg(ctx, scopeItems, eq(scopeItems.id, itemId))).returning();
+  });
   await audit(ctx, "scope_item.pricing_update", { type: "scope_item", id: itemId }, { projectId: item.projectId, changeOrderId: item.changeOrderId, fields: Object.keys(input) });
   return row;
 }

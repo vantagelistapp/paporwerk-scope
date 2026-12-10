@@ -3,7 +3,7 @@ import { useActionState, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button, Field, FormError, Input, Select } from "@/components/ui";
 import { Sheet } from "@/components/pricing/sheet";
-import { CO_REASON_LABELS } from "./labels";
+import { CO_REASON_LABELS, coNumber } from "./labels";
 
 type State = { ok: true; data: null } | { ok: false; error: string; fieldErrors?: Record<string, string> } | null;
 
@@ -12,8 +12,8 @@ export function NewChangeOrderButton({ action, nextNumber }: { action: (prev: un
   const [state, act, pending] = useActionState(action, null);
   return (
     <>
-      <Button onClick={() => setOpen(true)}><Plus className="size-4" /> New change order</Button>
-      <Sheet open={open} onClose={() => setOpen(false)} title={`New change order #${nextNumber}`}>
+      <Button size="lg" className="w-full rounded-2xl" onClick={() => setOpen(true)}><Plus className="size-5" strokeWidth={2.5} /> New change order</Button>
+      <Sheet open={open} onClose={() => setOpen(false)} title={`New change order ${coNumber(nextNumber)}`}>
         <form action={act} className="space-y-4">
           <FormError message={state && !state.ok ? state.error : null} />
           <Field label="Title" htmlFor="co-title" hint="Short summary, e.g. “Replace rotted subfloor in hall bath”.">

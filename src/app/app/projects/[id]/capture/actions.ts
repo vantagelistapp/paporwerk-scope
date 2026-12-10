@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requireCtx } from "@/server/auth/session";
+import { asCapture } from "@/server/context";
 import { toResult, type ActionResult } from "@/server/action";
 import { invalid } from "@/server/errors";
 import { completeWalkthrough, createArea, startWalkthrough } from "@/server/services/projects";
@@ -46,7 +47,7 @@ export interface CaptureItemSummary {
 }
 
 export async function captureItemsSummaryAction(projectId: string, ids: string[]): Promise<ActionResult<CaptureItemSummary[]>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   return toResult(async () => {
     const want = new Set(ids.slice(0, 200));
     if (!want.size) return [];
@@ -66,7 +67,7 @@ export async function captureItemsSummaryAction(projectId: string, ids: string[]
 }
 
 export async function addCaptureAreaAction(projectId: string, name: string): Promise<ActionResult<{ id: string; name: string }>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     const a = await createArea(ctx, projectId, { name });
     return { id: a.id, name: a.name };
@@ -76,7 +77,7 @@ export async function addCaptureAreaAction(projectId: string, name: string): Pro
 }
 
 export async function editTranscriptAction(projectId: string, transcriptId: string, text: string): Promise<ActionResult<ProcessedSave>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     const t = await editTranscript(ctx, transcriptId, text);
     if (t.projectId !== projectId) throw invalid("Transcript belongs to a different project.");
@@ -87,14 +88,14 @@ export async function editTranscriptAction(projectId: string, transcriptId: stri
 }
 
 export async function retryProcessingAction(projectId: string, transcriptId: string): Promise<ActionResult<ProcessedSave>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => summarize(transcriptId, await processTranscriptSafe(ctx, transcriptId)));
   refresh(projectId);
   return r;
 }
 
 export async function provideRecordingTextAction(projectId: string, recordingId: string, text: string): Promise<ActionResult<ProcessedSave>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     const { transcript, outcome } = await provideRecordingText(ctx, recordingId, text);
     return summarize(transcript.id, outcome);
@@ -104,7 +105,7 @@ export async function provideRecordingTextAction(projectId: string, recordingId:
 }
 
 export async function transcribeRecordingAction(projectId: string, recordingId: string): Promise<ActionResult<ProcessedSave | { unavailable: true } | { error: string }>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     const out = await transcribeRecording(ctx, recordingId);
     if (out.status === "unavailable") return { unavailable: true as const };
@@ -116,7 +117,7 @@ export async function transcribeRecordingAction(projectId: string, recordingId: 
 }
 
 export async function deleteCaptureAction(projectId: string, target: { recordingId?: string | null; transcriptId?: string | null }): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     if (target.recordingId) await deleteRecording(ctx, target.recordingId);
     else if (target.transcriptId) await deleteTranscript(ctx, target.transcriptId);
@@ -126,14 +127,14 @@ export async function deleteCaptureAction(projectId: string, target: { recording
 }
 
 export async function startWalkthroughAction(projectId: string): Promise<ActionResult<{ id: string }>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => ({ id: (await startWalkthrough(ctx, projectId, {})).id }));
   if (r.ok) revalidatePath(`/app/projects/${projectId}`, "layout");
   return r;
 }
 
 export async function completeWalkthroughAction(projectId: string, walkthroughId: string): Promise<ActionResult<void>> {
-  const ctx = await requireCtx();
+  const ctx = asCapture(await requireCtx());
   const r = await toResult(async () => {
     await completeWalkthrough(ctx, walkthroughId);
   });
