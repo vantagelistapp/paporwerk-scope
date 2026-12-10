@@ -202,7 +202,9 @@ const decField = (label: string, rule = MONEY_RULE) =>
       }
       return s;
     });
-const optText = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => (v ? v : null));
+/** Optional text: "" / null → null (cleared); undefined stays undefined (unchanged in partial updates). */
+const optText = (max: number) =>
+  z.string().trim().max(max).optional().nullable().transform((v) => (v === undefined ? undefined : v ? v : null));
 
 export const CustomLineInput = z.object({
   description: z.string().trim().min(1, "Describe the line").max(500),
@@ -338,7 +340,7 @@ export async function createInvoice(ctx: OrgContext, projectId: string, input: N
     const billed = await billedToDate(ctx, projectId, { tx });
     const lines = buildLines(d, basis, billed, tax.taxRatePct, currency);
     const totals = invoiceTotals(lines);
-    if (!dec(totals.total).isPositive()) throw invalid(d.type === "full" ? "Nothing is left to bill on this contract." : "The invoice total must be more than zero.");
+    if (!dec(totals.total).greaterThan(0)) throw invalid(d.type === "full" ? "Nothing is left to bill on this contract." : "The invoice total must be more than zero.");
     const check = checkOverContract(basis?.total ?? null, billed.total, totals.total);
     if (check.over && !d.confirmOverContract) throw new OverContractError(check, currency);
     const n = await nextCounter(tx, ctx.orgId, "invoice");
@@ -435,7 +437,7 @@ async function recalcTotals(ctx: OrgContext, tx: DbOrTx, inv: InvoiceRow) {
 const PartyInput = z.object({
   name: z.string().trim().min(1, "Enter who the invoice is for").max(200),
   company: optText(200),
-  email: optText(254).pipe(z.string().email("Enter a valid email").nullable()),
+  email: optText(254).pipe(z.string().email("Enter a valid email").nullable().optional()),
   phone: optText(40),
   address: optText(600),
 });
@@ -504,7 +506,15 @@ export async function addInvoiceLine(ctx: OrgContext, invoiceId: string, input: 
   });
 }
 
-export const LineUpdateInput = CustomLineInput.partial();
+/** Partial update: no defaults (a missing field means "unchanged", never "reset to 1 / taxable"). */
+export const LineUpdateInput = z.object({
+  description: z.string().trim().min(1, "Describe the line").max(500).optional(),
+  detail: optText(1000),
+  quantity: decField("Quantity", QTY_RULE).optional(),
+  unit: optText(24),
+  unitPrice: decField("Price").optional(),
+  taxable: z.boolean().optional(),
+});
 
 /** Custom lines: everything editable. Contract-derived lines: wording only (amounts come from the contract). */
 export async function updateInvoiceLine(ctx: OrgContext, lineId: string, input: z.input<typeof LineUpdateInput>) {

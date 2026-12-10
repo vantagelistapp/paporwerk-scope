@@ -184,7 +184,7 @@ function NewInvoiceSheet({ projectId, currency, basis, billedTotal, sources, def
             {basis ? (
               <div className="inline-flex rounded-xl border border-border p-1" role="group" aria-label="Deposit as">
                 {(["percent", "amount"] as const).map((m) => (
-                  <button key={m} type="button" aria-pressed={depositMode === m} onClick={() => setDepositMode(m)} className={cn("h-9 rounded-lg px-3.5 text-sm font-medium", depositMode === m ? "bg-brand-soft text-brand" : "text-muted")}>
+                  <button key={m} type="button" aria-pressed={depositMode === m} onClick={() => setDepositMode(m)} className={cn("h-11 rounded-lg px-4 text-[15px] font-medium", depositMode === m ? "bg-brand-soft text-brand" : "text-muted")}>
                     {m === "percent" ? "Percent" : "Fixed amount"}
                   </button>
                 ))}

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, Check, ChevronRight, ClipboardCheck, FilePlus2, Footprints, Hammer, ImagePlus, LayoutTemplate, ListChecks, Loader2, MapPin, Plus, Trash2, User, X, type LucideIcon,
+  Camera, Check, ChevronRight, ClipboardCheck, FilePlus2, Footprints, Hammer, LayoutTemplate, ListChecks, Loader2, MapPin, Plus, Trash2, User, X, type LucideIcon,
 } from "lucide-react";
 import { Button, Field, FormError, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";

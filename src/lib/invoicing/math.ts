@@ -268,12 +268,12 @@ export function depositLines(basis: ContractBasis | null, d: { percent?: DecInpu
   if (hasPct && !basis) throw new Error("A percentage deposit needs an approved contract or accepted estimate.");
   const contractTotal = basis ? dec(basis.total) : null;
   const target = hasPct ? r2(contractTotal!.times(dec(d.percent)).dividedBy(100)) : r2(dec(d.amount));
-  if (!target.isPositive()) throw new Error("The deposit must be more than zero.");
+  if (!target.greaterThan(0)) throw new Error("The deposit must be more than zero.");
   const description = hasPct ? `Deposit — ${pctLabel(d.percent)} of contract` : "Deposit";
   const detail = basis ? `${basis.label} · contract total ${formatMoney(basis.total)}` : null;
   let amount = target;
   let tax = new D(0);
-  if (basis && contractTotal && contractTotal.isPositive()) {
+  if (basis && contractTotal && contractTotal.greaterThan(0)) {
     amount = r2(target.times(dec(basis.amount)).dividedBy(contractTotal));
     tax = target.minus(amount);
   }
@@ -286,7 +286,7 @@ export function depositLines(basis: ContractBasis | null, d: { percent?: DecInpu
  */
 export function progressLines(basis: ContractBasis, percent: DecInput, billed: BilledToDate, formatMoney: (v: DecInput) => string): DraftLine[] {
   const p = dec(percent);
-  if (!p.isPositive() || p.greaterThan(100)) throw new Error("Percent complete must be between 0 and 100.");
+  if (!p.greaterThan(0) || p.greaterThan(100)) throw new Error("Percent complete must be between 0 and 100.");
   const target = r2(dec(basis.total).times(p).dividedBy(100));
   if (!target.greaterThan(dec(billed.total)))
     throw new Error(`${formatMoney(billed.total)} is already invoiced — that's at least ${pctLabel(p)} of the contract. Choose a higher percent complete.`);
@@ -353,10 +353,10 @@ export function balanceOf(totalIn: DecInput, paidIn: DecInput): string {
 /** A manual payment must be > 0 and ≤ the balance due. Returns an error message or null. */
 export function paymentProblem(amountIn: DecInput, balanceIn: DecInput, formatMoney: (v: DecInput) => string): string | null {
   const a = dec(amountIn);
-  if (!a.isPositive()) return "Enter an amount greater than zero.";
+  if (!a.greaterThan(0)) return "Enter an amount greater than zero.";
   if (a.decimalPlaces() > 2) return "Use at most 2 decimal places.";
   const b = dec(balanceIn);
-  if (!b.isPositive()) return "This invoice has no balance due.";
+  if (!b.greaterThan(0)) return "This invoice has no balance due.";
   if (a.greaterThan(b)) return `That's more than the balance due (${formatMoney(b)}).`;
   return null;
 }
@@ -378,16 +378,16 @@ export function canTransition(from: InvoiceStatus, to: "sent" | "draft" | "void"
   if (to === "sent") {
     if (from !== "draft") return null; // already out
     if (!ctx.lineCount) return "Add at least one line before sending.";
-    if (!dec(ctx.total).isPositive()) return "The invoice total must be more than zero.";
+    if (!dec(ctx.total).greaterThan(0)) return "The invoice total must be more than zero.";
     return null;
   }
   if (to === "draft") {
     if (from === "draft") return null;
-    if (dec(ctx.paid).isPositive()) return "Remove the recorded payments before editing this invoice.";
+    if (dec(ctx.paid).greaterThan(0)) return "Remove the recorded payments before editing this invoice.";
     return null;
   }
   // void
-  if (dec(ctx.paid).isPositive()) return "Remove the recorded payments before voiding this invoice.";
+  if (dec(ctx.paid).greaterThan(0)) return "Remove the recorded payments before voiding this invoice.";
   return null;
 }
 

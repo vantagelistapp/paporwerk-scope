@@ -3,6 +3,7 @@ import { formatMoney, qtyStr } from "@/lib/calc/decimal";
 import { fmtIsoDate } from "@/lib/invoicing/terms";
 import type { InvoiceDocument } from "@/lib/invoicing/document";
 import { InvoiceStatusBadge } from "./status-badge";
+import paper from "@/components/documents/paper.module.css";
 
 /**
  * HTML rendering of an invoice (same content as the PDF): company header, amount due, bill-to,
@@ -13,7 +14,7 @@ export function InvoicePaper({ doc, logoUrl, className }: { doc: InvoiceDocument
   const brand = doc.org.brandColor;
   const amountLabel = doc.status === "paid" ? "Paid in full" : doc.status === "void" ? "Void" : "Amount due";
   return (
-    <article className={cn("overflow-hidden rounded-2xl border border-border bg-surface text-text", className)} style={{ ["--doc-brand" as string]: brand }} data-testid="invoice-paper">
+    <article className={cn(paper.paper, "overflow-hidden rounded-2xl border border-border bg-surface text-text", className)} style={{ ["--doc-brand" as string]: brand }} data-testid="invoice-paper">
       <div className="h-1.5 bg-[var(--doc-brand)]" />
       <div className="space-y-6 p-5 sm:p-8">
         <header className="flex flex-wrap items-start justify-between gap-4">
@@ -28,7 +29,7 @@ export function InvoicePaper({ doc, logoUrl, className }: { doc: InvoiceDocument
               {[...doc.org.addressLines, [doc.org.phone, doc.org.email].filter(Boolean).join(" · "), doc.org.website].filter(Boolean).join("\n")}
             </p>
           </div>
-          <div className="text-right">
+          <div className="sm:text-right">
             <p className="text-xs font-semibold tracking-[0.14em] text-[var(--doc-brand)] uppercase">Invoice</p>
             <p className="font-mono text-xl font-bold">{doc.number}</p>
             {doc.title ? <p className="text-sm text-muted">{doc.title}</p> : null}

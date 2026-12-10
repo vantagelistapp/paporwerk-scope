@@ -8,6 +8,14 @@ import { safeNext } from "@/server/auth/redirect";
 const ctx = (role: OrgContext["role"]): OrgContext => ({ orgId: "o", userId: "u", role, plan: "business" });
 
 describe("permission matrix", () => {
+  it("estimates & invoices: field techs never; viewers read only; estimators bill; admins remove payments + manage online payments", () => {
+    const inv: Permission[] = ["invoices.view", "invoices.edit", "payments.record", "payments.remove", "payments.manage"];
+    for (const p of inv) expect(roleCan("field_tech", p), p).toBe(false);
+    expect(inv.filter((p) => roleCan("viewer", p))).toEqual(["invoices.view"]);
+    expect(inv.filter((p) => roleCan("member", p))).toEqual(["invoices.view", "invoices.edit", "payments.record"]);
+    for (const r of ["owner", "admin"] as const) for (const p of inv) expect(roleCan(r, p), `${r} ${p}`).toBe(true);
+  });
+
   it("ranks field tech between viewer and estimator so assertRole(member) stays closed to them", () => {
     expect(ROLE_RANK.viewer).toBeLessThan(ROLE_RANK.field_tech);
     expect(ROLE_RANK.field_tech).toBeLessThan(ROLE_RANK.member);

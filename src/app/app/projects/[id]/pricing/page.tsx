@@ -1,5 +1,5 @@
 import { requirePermission } from "@/server/auth/session";
-import { canEdit } from "@/server/context";
+import { can, canEdit } from "@/server/context";
 import { getPricingWorkspace } from "@/server/services/estimates";
 import { PricingWorkspace, type PricingActions } from "@/components/pricing/pricing-workspace";
 import { toClientEstimate, toClientItem, toClientMeasurement } from "@/components/pricing/types";
@@ -33,6 +33,7 @@ export default async function PricingPage({ params }: { params: Promise<{ id: st
       actions={actions}
       scopeHref={`/app/projects/${id}/scope`}
       documentsHref={`/app/projects/${id}/documents`}
+      estimatesHref={can(ctx, "invoices.view") ? `/app/projects/${id}/invoices` : null}
     />
   );
 }

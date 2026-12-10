@@ -82,6 +82,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
           ...(can(ctx, "pricing.view") ? [] : ["pricing"]),
           ...(can(ctx, "changeOrders.view") ? [] : ["change-orders"]),
           ...(can(ctx, "documents.view") ? [] : ["documents"]),
+          ...(can(ctx, "invoices.view") ? [] : ["invoices"]),
         ]}
         areas={<AreaManager projectId={project.id} canEdit={editable} areas={areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind }))} />}
         walkthroughs={

@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "@/server/db";
 import { invoicePayments, invoices, organizations, paymentEvents, users } from "@/server/db/schema";
-import { assertCan, type OrgContext } from "@/server/context";
+import { assertCan, can, type OrgContext } from "@/server/context";
 import { audit } from "@/server/audit";
 import { AppError, forbidden, invalid } from "@/server/errors";
 import { planFor } from "@/lib/plans";
@@ -58,7 +58,7 @@ export async function paymentsOverview(ctx: OrgContext) {
   assertCan(ctx, "invoices.view");
   const cfg = paymentsConfig();
   const o = await loadOrg(ctx.orgId);
-  const canManage = ctx.role === "owner" || ctx.role === "admin";
+  const canManage = can(ctx, "payments.manage");
   return {
     enabled: cfg.enabled,
     requested: cfg.requested,
@@ -189,7 +189,7 @@ export async function createInvoiceCheckout(invoiceId: string, token: string): P
   if (onlinePaymentMode(org, cfg).kind !== "stripe") throw invalid(`Online payment isn't available for this invoice. Contact ${org.name} to pay.`);
   if (inv.status !== "sent" && inv.status !== "partially_paid") throw invalid(inv.status === "paid" ? "This invoice is already paid." : "This invoice can't be paid online right now.");
   const balance = dec(inv.balanceDue);
-  if (!balance.isPositive()) throw invalid("There's nothing left to pay on this invoice.");
+  if (!balance.greaterThan(0)) throw invalid("There's nothing left to pay on this invoice.");
   const cents = toCents(money2(balance));
   const back = `${cfg.appUrl}/invoice/${token}`;
   const session = await stripeRequest<{ id: string; url: string }>(

@@ -1,3 +1,20 @@
+# What needs John (six-feature build, Dec 2026)
+
+## Estimates & invoices
+- **Online payments (Stripe Connect) are built but OFF.** To switch on: Stripe platform account with Connect enabled, a Connect webhook, and the env vars in `docs/PAYMENTS_SETUP.md` (test mode first). Live keys stay refused until you set `BILLING_LIVE_APPROVED=true`. Needs your decision on Connect platform terms, fees (default: **no platform fee**) and who handles refunds/disputes (default: the contractor, in their own Stripe dashboard).
+- Until then contractors can save their own payment page link (Square, PayPal, QuickBooks…) shown as "Pay online", or record payments by hand.
+- Decisions made on your behalf (say "fine" or change):
+  - Plans: invoicing on **Solo, Pro, Business**; online payments on **Pro, Business**. Estimate status tracking (sent / accepted / declined / expired) works on every plan, since estimates were already a Free document type.
+  - Invoices bill against the approved Scope of Work; if there is none, against the latest **accepted estimate**. Approved change orders are added.
+  - Draft invoices count as "already invoiced" when computing the next progress/final invoice (prevents double billing while drafts exist). Void invoices don't count.
+  - Billing beyond the contract value is allowed only after an explicit "Bill anyway" (stored with who/when and audited).
+  - **Recording** a payment: owner, admin, estimator. **Removing** a payment, connecting Stripe and the payment link: owner and admin only. Viewers read only; field techs never see estimates or invoices.
+  - Default terms Net 15 (changeable in More → Payments & invoices). Due date = invoice date + terms.
+  - "Send" = a secure link the contractor copies or shares from the phone's share sheet — the app sends no emails.
+  - An estimate "expires" `validDays` after it was first issued (share link, signature request or "Mark as sent") if the client hasn't answered.
+- Real-device check: the native share sheet on iPhone/Android (headless tests can only check Copy).
+- QuickBooks sync is not built; the tables carry external-id columns ready for it.
+
 # What needs John (eight-feature build, Dec 2026)
 
 Updated as each feature lands. Everything below is optional to merge the code; each item only unlocks a feature that is otherwise switched off.

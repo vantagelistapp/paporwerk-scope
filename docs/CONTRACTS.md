@@ -1,5 +1,13 @@
 # Shared contract changelog
 
+## 1.5.0 — 2026-12-10 (estimates & invoices)
+- Migration `0013_invoicing` (additive): new tables `invoices` (per-org `INV-0001` numbers via `org_counters` key `invoice`; client link token stored as `sha256("invoice:"+token)`), `invoice_lines`, `invoice_payments` (soft removal: status `removed` + who/why), `payment_events` (Stripe Connect webhook idempotency). `organizations` + `invoice_default_terms`, `invoice_notes`, `payment_link_url`, `stripe_connect_*`. `documents` + `sent_at`, `client_response*` (estimate answers recorded by hand). `customers` / `invoices` / `invoice_payments` + `external_provider/external_id/external_synced_at` (+ `invoices.external_sync_token`, `invoice_lines.external_line_id`) for a later accounting (QuickBooks) sync — unused yet.
+- Tenancy: `invoices`, `invoice_lines`, `invoice_payments` are money tables (hidden without `pricing.view`, i.e. from field techs).
+- Permissions: `invoices.view` (office roles), `invoices.edit` / `payments.record` (owner, admin, estimator), `payments.remove` / `payments.manage` (owner, admin). Plan features `invoicing` (Solo+) and `onlinePayments` (Pro+).
+- Pure modules: `src/lib/invoicing/{math,terms,document,estimate-status}.ts`. Services: `services/{invoices,invoice-public,estimate-flow}.ts`, `src/server/payments/{core,index}.ts`. `DOCUMENT_KIND_META.estimate.label` is now "Estimate"; `pricingValidityNote()` in `contracts/document.ts`.
+- Routes: `/app/invoices`, `/app/invoices/[invoiceId]`, `/app/projects/[id]/invoices` (Estimates & invoices), `/app/more/payments`; public `/invoice/[token]` + `/invoice/[token]/pdf`; API `GET /api/invoices/[invoiceId]/pdf`, `POST /api/payments/webhook` (Stripe Connect, OFF unless configured).
+- Env: `INVOICE_PAYMENTS_ENABLED`, `STRIPE_CONNECT_WEBHOOK_SECRET`, `STRIPE_CONNECT_ACCOUNT_TYPE`, `STRIPE_CONNECT_COUNTRY` (see `docs/PAYMENTS_SETUP.md`).
+
 ## 1.4.0 — 2026-12-09 (team roles, project sharing, invitations)
 - Roles: `ROLES` += `field_tech`; `ROLE_RANK` = viewer 0 < field_tech 1 < member 2 < admin 3 < owner 4 (relative order of existing roles unchanged; `member` is shown as **Estimator**). `ROLE_META` labels/descriptions, `isRole()`.
 - Permission matrix `src/lib/permissions.ts` (`roleCan`, `Permission`); server helpers in `src/server/context.ts`: `can(ctx, p)`, `assertCan(ctx, p)`, `effectiveRole`, `isProjectRestricted`, `asCapture(ctx, p?)` (capture entry points only: lets a field tech through the capture services' `assertRole(ctx, "member")`, keeping the real role in `OrgContext.actualRole`). Page guard `requirePermission(p)` in `src/server/auth/session.ts` (404 when missing).

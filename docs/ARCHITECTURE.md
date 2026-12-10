@@ -39,16 +39,17 @@ src/components/   UI. ui/ = primitives, shell/ = navigation, <feature>/ = featur
 ## Route map
 Public (marketing, `src/app/(marketing)`): `/`, `/features`, `/examples`, `/examples/[slug]`, `/pricing`, `/faq`, `/support`, `/privacy`, `/terms`, `/limitations`
 Auth (`src/app/(auth)`): `/login`, `/register`
-Customer view: `/share/[token]` (no login; token-gated, revocable)
+Customer view: `/share/[token]`, `/sign/[token]`, `/invoice/[token]` (no login; token-gated, revocable)
 App (`src/app/app`, requires session):
 - `/app` Home dashboard
 - `/app/capture` Capture launcher (pick project / Quick Scope new)
 - `/app/projects`, `/app/projects/new`
-- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/documents`, `/activity`
+- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/invoices` (Estimates & invoices), `/documents`, `/activity`
+- `/app/invoices` (all invoices, filters + totals), `/app/invoices/[invoiceId]`
 - `/app/properties`, `/app/properties/[id]`, `/app/customers`
 - `/app/documents` (all docs), `/app/documents/[docId]` (revisions, PDF, share)
-- `/app/more` (settings hub): `/app/more/company` (branding), `/app/more/templates`, `/app/more/plan` (plan & usage), `/app/more/team`, `/app/more/export`, `/app/more/account`
-API: `/api/media/[...key]` (signed), `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
+- `/app/more` (settings hub): `/app/more/company` (branding), `/app/more/templates`, `/app/more/plan` (plan & usage), `/app/more/payments` (invoice defaults, payment link, Stripe Connect), `/app/more/team`, `/app/more/export`, `/app/more/account`
+API: `/api/media/[...key]` (signed), `/api/invoices/[invoiceId]/pdf`, `/api/payments/webhook`, `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
 
 ## Service ownership (who edits what)
 | Lane | Owns |

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Folder, FileText, LayoutGrid, Plus, UsersRound, Bell } from "lucide-react";
+import { Home, Folder, FileText, LayoutGrid, Plus, Receipt, UsersRound, Bell } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Logo } from "@/components/brand/logo";
 
@@ -23,7 +23,7 @@ function isActive(path: string, href: string, exact?: boolean) {
  * mockup with their own back/close bar, so the tab bar only shows on the top-level screens.
  */
 export function hidesBottomNav(path: string) {
-  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || path.startsWith("/app/capture");
+  return /^\/app\/projects\/[^/]+/.test(path) || /^\/app\/documents\/[^/]+/.test(path) || /^\/app\/invoices\/[^/]+/.test(path) || path.startsWith("/app/capture");
 }
 
 /** Field techs have no Reports (documents carry prices): that tab becomes Activity. */
@@ -63,6 +63,7 @@ export function BottomNav({ showReports = true }: { showReports?: boolean }) {
 }
 
 const sideExtra = [
+  { href: "/app/invoices", label: "Invoices", icon: Receipt },
   { href: "/app/properties", label: "Clients & Sites", icon: UsersRound },
   { href: "/app/activity", label: "Activity", icon: Bell },
 ];
@@ -71,7 +72,7 @@ const sideExtra = [
 export function SideNav({ orgName, userName, showReports = true }: { orgName: string; userName: string; showReports?: boolean }) {
   const path = usePathname();
   const links = [...items.filter((i) => !("capture" in i)).slice(0, 3), ...sideExtra, items[4]].filter(
-    (i) => showReports || (i.href !== "/app/documents" && i.href !== "/app/properties"),
+    (i) => showReports || (i.href !== "/app/documents" && i.href !== "/app/properties" && i.href !== "/app/invoices"),
   );
   return (
     <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-surface/60 lg:flex">

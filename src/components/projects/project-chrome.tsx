@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Activity, ArrowLeft, Camera, ChevronLeft, ChevronRight, ClipboardList, DollarSign, FilePenLine, FileText, Footprints, Images, Info, Layers, ListChecks, Mic,
-  MoreHorizontal, Table2, X,
+  MoreHorizontal, Receipt, Table2, X,
 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Sheet } from "./sheet";
@@ -16,6 +16,7 @@ const SECTION_TITLES: Record<string, string> = {
   pricing: "Pricing",
   punch: "Punch list",
   "change-orders": "Change orders",
+  invoices: "Estimates & invoices",
   documents: "Documents & reports",
   activity: "Activity",
 };
@@ -83,6 +84,7 @@ export function ProjectChrome({ projectId, name, overview, walkthroughs, areas, 
     { href: `${base}/pricing`, label: "Pricing", icon: DollarSign },
     { href: `${base}/punch`, label: "Punch list", icon: ListChecks },
     { href: `${base}/change-orders`, label: "Change orders", icon: FilePenLine },
+    { href: `${base}/invoices`, label: "Estimates & invoices", icon: Receipt },
     { href: `${base}/documents`, label: "Documents & reports", icon: FileText },
     { href: `${base}/activity`, label: "Activity", icon: Activity },
     { href: `${base}/scope`, label: "Edit scope (table)", icon: Table2 },
