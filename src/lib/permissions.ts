@@ -64,6 +64,12 @@ export const PERMISSIONS = {
   "schedule.complete": CREW,
   /** Calendar subscription of every event in the company (not only the ones I'm assigned to). */
   "schedule.feedAll": OFFICE,
+  /**
+   * Business reports (/app/reports): sales, change orders, crew activity. Field techs: none (they
+   * never see money, and per-person activity stays with the office). The money sections additionally
+   * need `pricing.view` + `invoices.view`. Plan-gated (features.reports, Pro+).
+   */
+  "reports.view": OFFICE,
   "exports.project": OFFICE,
   "exports.org": ADMINS,
   "team.view": ALL,

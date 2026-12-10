@@ -1,5 +1,15 @@
 # Shared contract changelog
 
+## 1.10.0 — 2026-12-10 (business reports)
+- Migration `0018_reports` (additive, indexes only): `documents_org_kind_idx` (org_id, kind), `share_links_revision_idx` (revision_id), `change_orders_org_status_idx` (org_id, status), `invoices_org_issue_idx` (org_id, issue_date), `invoice_payments_org_received_idx` (org_id, received_on), `photos_org_captured_idx` (org_id, captured_at), `recordings_org_recorded_idx` (org_id, recorded_at), `transcripts_org_created_idx` (org_id, created_at), `measurements_org_created_idx` (org_id, created_at). Checked with EXPLAIN on an org with 1,500 projects / 6,000 documents / 16,000 photos / 3,000 invoices (whole report ≈ 250 ms).
+- Permission `reports.view` (owner, admin, estimator, viewer; never field techs). Sales and change-order sections also need `pricing.view`; the money section `pricing.view` + `invoices.view`.
+- Plan feature `reports` (Pro and Business). Free/Solo see an upgrade card; the service throws `limit`.
+- Pure modules: `src/lib/reports/range.ts` (presets this month / last month / this quarter / YTD / last 12 months / custom, previous equivalent period, week-or-month buckets, all as org-local day keys), `src/lib/reports/metrics.ts` (proposal status via `deriveEstimateStatus`, win rates, job value, CO net, AR aging, deltas; decimal only), `src/lib/reports/query.ts`.
+- Service `src/server/services/reports.ts`: `reportScope`, `salesReport`, `changeOrderReport`, `moneyReport`, `crewReport`, `getReports`, `reportCsv` (audited `report.export`; reuses `exports.csvCell`/`toCsv`).
+- Routes: `/app/reports`; API `GET /api/reports/[section]` (section `sales` | `change-orders` | `money` | `crew`, same query params as the page: `preset`, `from`, `to`, `member`, `type`).
+- Design tokens `--chart-1`, `--chart-2`, `--chart-grid` (light + dark, validated for colour-blind separation and 3:1 contrast).
+- Entry points: More → Records → Business reports, desktop sidebar, Home row (office roles).
+
 ## 1.9.0 — 2026-12-10 (integrations: QuickBooks Online + Google Calendar)
 - Migration `0017_integrations` (additive):
   - New table `integration_connections`: org; provider `quickbooks` | `google_calendar`; `user_id` null for org-wide QuickBooks, set for per-user Google; status connected | needs_reauth | disconnected; external account id/name; environment; scopes; AES-256-GCM `access_token_enc` / `refresh_token_enc` with expiries and `key_id`; `settings` jsonb; connected/disconnected/last sync/last error. Partial unique indexes: one per org+provider (org-wide), one per org+provider+user (per user).

@@ -12,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   after(kickReminderSweep);
   return (
     <div className="flex min-h-dvh bg-bg">
-      <SideNav orgName={s.org.name} userName={s.user.name} showReports={can(s.ctx, "documents.view")} />
+      <SideNav orgName={s.org.name} userName={s.user.name} showReports={can(s.ctx, "documents.view")} showBusinessReports={can(s.ctx, "reports.view")} />
       <div className="min-w-0 flex-1">
         {/* Screens render their own top bar (back / title / actions), so mobile top padding is just the safe area. */}
         <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6 lg:px-10 lg:pb-12 lg:pt-8">{children}</main>

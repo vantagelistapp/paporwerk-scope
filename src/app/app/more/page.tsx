@@ -1,4 +1,4 @@
-import { Blocks, Bell, BellDot, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
+import { BarChart3, Blocks, Bell, BellDot, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
 import { termsLabel } from "@/lib/invoicing/terms";
 import type { LucideIcon } from "lucide-react";
 import { requireSession } from "@/server/auth/session";
@@ -43,6 +43,7 @@ export default async function MorePage() {
     {
       title: "Records",
       items: [
+        { href: "/app/reports", label: "Business reports", meta: plan.features.reports ? "Win rate · cash · crew" : "Pro", icon: BarChart3, perm: "reports.view" },
         { href: "/app/invoices", label: "Invoices", meta: "All projects", icon: Receipt, perm: "invoices.view" },
         { href: "/app/properties", label: "Clients & Sites", meta: "Properties", icon: Building2, perm: "customers.view" },
         { href: "/app/customers", label: "Customers", icon: UsersRound, perm: "customers.view" },

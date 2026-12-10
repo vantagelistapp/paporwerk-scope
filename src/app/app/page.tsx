@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, Bell, Building2, CalendarDays, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, Receipt, UsersRound, X } from "lucide-react";
+import { AlertTriangle, BarChart3, Bell, Building2, CalendarDays, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, Receipt, UsersRound, X } from "lucide-react";
 import { todaySchedule } from "@/server/services/schedule";
 import { MiniEventList, toCal } from "@/components/schedule/views";
 import { fmtDay } from "@/lib/schedule/time";
@@ -110,6 +110,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           {office && <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />}
           {invoices && <HomeRow href="/app/invoices" icon={<Receipt />} label="Invoices" meta={invoices.openCount ? `${formatMoney(invoices.outstanding, invoices.currency)} open` : invoices.draftCount ? plural(invoices.draftCount, "draft") : undefined} metaClassName={invoices.overdueCount ? "font-medium text-danger" : undefined} />}
           {office && <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />}
+          {can(ctx, "reports.view") && <HomeRow href="/app/reports" icon={<BarChart3 />} label="Business reports" meta={plan.features.reports ? "Win rate · cash · crew" : "Pro"} />}
           <SyncRow />
         </nav>
       </div>

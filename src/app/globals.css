@@ -29,6 +29,10 @@
   --info: #2160b8;
   --info-soft: #e4eefb;
   --ring: #00a3b0;
+  /* Chart series (validated with the dataviz palette checks against --surface: CVD ΔE ≥ 17, ≥ 3:1). */
+  --chart-1: #00a3b0;
+  --chart-2: #e8682a;
+  --chart-grid: #e2e8ed;
   --shadow: 0 1px 2px rgb(14 20 24 / 0.06), 0 1px 1px rgb(14 20 24 / 0.04);
   --shadow-lg: 0 12px 32px -12px rgb(14 20 24 / 0.3);
   --glow: 0 0 0 1px rgb(11 159 180 / 0.25), 0 8px 24px -8px rgb(11 159 180 / 0.45);
@@ -60,6 +64,9 @@
   --info: #7fb0f0;
   --info-soft: #152234;
   --ring: #00c8d6;
+  --chart-1: #00b2bf;
+  --chart-2: #e76624;
+  --chart-grid: #22333d;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-lg: 0 14px 34px -12px rgb(0 0 0 / 0.75);
   --glow: 0 0 0 1px rgb(0 200 214 / 0.35), 0 10px 30px -8px rgb(0 200 214 / 0.55);
@@ -91,6 +98,9 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-grid: var(--chart-grid);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --shadow-card: var(--shadow);

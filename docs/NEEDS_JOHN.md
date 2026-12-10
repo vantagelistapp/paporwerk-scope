@@ -90,6 +90,21 @@ Full steps: **docs/INTEGRATIONS_SETUP.md**. Both are built and **OFF**. Tested o
   - Google uses the narrowest scope (`calendar.app.created`): events go to a separate **"Paporwerk Scope · <company>" calendar**. Cancelled events are removed, and completed ones stay, marked "Completed". Edits made in Google are overwritten.
   - **Disconnecting Google keeps that calendar** in the person's account. Disconnecting QuickBooks keeps everything already synced.
 
+## Business reports
+- **Nothing to buy, no keys, no env vars.** More → Business reports (also in the desktop sidebar and on Home for office roles).
+- Check once with your real data: do the win rate and average job value match what you'd expect for last quarter? If not, tell me which definition to change.
+- Decisions made on your behalf (say "fine" or change):
+  - **Plan: Pro and Business** (Free and Solo see an honest upgrade card). Pro's marketing list now says "Business reports".
+  - **Who sees it: Owner, Admin, Estimator and Viewer (read-only, incl. CSV).** **Field techs get no reports at all** (no money, and per-person activity stays with the office). Easy to give them a "my activity" view later.
+  - Named **"Business reports"** because the bottom tab "Reports" already means your documents.
+  - **A proposal = an estimate or Scope of Work**, counted in the period it was **first sent**, with its status today. Win rate (of decided) = accepted ÷ (accepted + declined + **expired**); also shown ÷ everything sent. A declined first revision that the client later accepts is one win. Scopes of work are accepted by e-signature and never expire. If you send both an estimate and a SOW for one job, both count.
+  - **Average job value** = contract (approved/signed SOW, else accepted estimate) + all approved change orders (credits subtracted), for jobs won in the period; unpriced jobs left out.
+  - **Change orders**: approved ones count on their approval date at the locked price; a negative CO is a credit; "% of original contract" uses the contracts of the projects with approved COs in the period. Pending/declined are valued at today's price.
+  - **Money**: invoiced by issue date (no drafts/void), collected by payment date; outstanding/overdue and aging are "as of today", aging in your company's time zone (1–30, 31–60, 61–90, 90+).
+  - **Crew**: visits = schedule events the person is assigned to; hours count timed visits only (all-day visits are listed separately); "punch closed" = items they marked done.
+  - Comparisons: this month vs the same days last month, quarter vs the same days last quarter, YTD vs last year's YTD, last 12 months vs the 12 before, custom vs the same number of days before.
+  - The project-type filter uses the project's mode (Quick Scope, Walkthrough, …). There is **no trade filter**: projects don't have one trade (trades live on scope items), so it would mislead.
+
 # What needs John (eight-feature build, Dec 2026)
 
 Updated as each feature lands. Everything below is optional to merge the code; each item only unlocks a feature that is otherwise switched off.

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Folder, FileText, LayoutGrid, Plus, Receipt, UsersRound, Bell, CalendarDays, Activity } from "lucide-react";
+import { Home, Folder, FileText, LayoutGrid, Plus, Receipt, UsersRound, Bell, CalendarDays, Activity, BarChart3 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { Logo } from "@/components/brand/logo";
 import { CountBadge, useUnreadCount } from "@/components/schedule/notification-bell";
@@ -66,17 +66,18 @@ export function BottomNav({ showReports = true }: { showReports?: boolean }) {
 const sideExtra = [
   { href: "/app/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/app/invoices", label: "Invoices", icon: Receipt },
+  { href: "/app/reports", label: "Business reports", icon: BarChart3 },
   { href: "/app/properties", label: "Clients & Sites", icon: UsersRound },
   { href: "/app/activity", label: "Activity", icon: Activity },
   { href: "/app/notifications", label: "Notifications", icon: Bell, badge: true },
 ];
 
 /** Desktop sidebar: dark surface, glowing cyan Capture button, brand-tinted active row. */
-export function SideNav({ orgName, userName, showReports = true }: { orgName: string; userName: string; showReports?: boolean }) {
+export function SideNav({ orgName, userName, showReports = true, showBusinessReports = false }: { orgName: string; userName: string; showReports?: boolean; showBusinessReports?: boolean }) {
   const path = usePathname();
   const unread = useUnreadCount();
   const links = [...items.filter((i) => !("capture" in i)).slice(0, 3), ...sideExtra, items[4]].filter(
-    (i) => showReports || (i.href !== "/app/documents" && i.href !== "/app/properties" && i.href !== "/app/invoices"),
+    (i) => (showReports || (i.href !== "/app/documents" && i.href !== "/app/properties" && i.href !== "/app/invoices")) && (showBusinessReports || i.href !== "/app/reports"),
   );
   return (
     <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-surface/60 lg:flex">

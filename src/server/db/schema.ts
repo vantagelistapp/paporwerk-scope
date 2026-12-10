@@ -379,6 +379,7 @@ export const recordings = pgTable(
   (t) => [
     index("recordings_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("recordings_client_uq").on(t.orgId, t.clientId),
+    index("recordings_org_recorded_idx").on(t.orgId, t.recordedAt),
   ],
 );
 
@@ -416,6 +417,7 @@ export const transcripts = pgTable(
     index("transcripts_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("transcripts_client_uq").on(t.orgId, t.clientId),
     index("transcripts_recording_idx").on(t.recordingId),
+    index("transcripts_org_created_idx").on(t.orgId, t.createdAt),
   ],
 );
 
@@ -477,6 +479,8 @@ export const photos = pgTable(
   (t) => [
     index("photos_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("photos_client_uq").on(t.orgId, t.clientId),
+    // Business reports: captures per person over a date range.
+    index("photos_org_captured_idx").on(t.orgId, t.capturedAt),
   ],
 );
 
@@ -533,7 +537,7 @@ export const changeOrders = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number)],
+  (t) => [uniqueIndex("change_orders_project_number_uq").on(t.projectId, t.number), index("change_orders_org_status_idx").on(t.orgId, t.status)],
 );
 
 /**
@@ -686,7 +690,7 @@ export const measurements = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId), index("measurements_photo_idx").on(t.photoId)],
+  (t) => [index("measurements_project_idx").on(t.orgId, t.projectId), uniqueIndex("measurements_client_uq").on(t.orgId, t.clientId), index("measurements_photo_idx").on(t.photoId), index("measurements_org_created_idx").on(t.orgId, t.createdAt)],
 );
 
 export const estimates = pgTable(
@@ -835,6 +839,7 @@ export const documents = pgTable(
   (t) => [
     index("documents_project_idx").on(t.orgId, t.projectId),
     uniqueIndex("documents_org_number_uq").on(t.orgId, t.number),
+    index("documents_org_kind_idx").on(t.orgId, t.kind),
   ],
 );
 
@@ -884,7 +889,7 @@ export const shareLinks = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("share_links_token_uq").on(t.tokenHash)],
+  (t) => [uniqueIndex("share_links_token_uq").on(t.tokenHash), index("share_links_revision_idx").on(t.revisionId)],
 );
 
 export const acknowledgments = pgTable(
@@ -1043,6 +1048,7 @@ export const invoices = pgTable(
     uniqueIndex("invoices_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
     index("invoices_org_status_idx").on(t.orgId, t.status, t.dueDate),
     index("invoices_project_idx").on(t.orgId, t.projectId),
+    index("invoices_org_issue_idx").on(t.orgId, t.issueDate),
   ],
 );
 
@@ -1114,6 +1120,7 @@ export const invoicePayments = pgTable(
   },
   (t) => [
     index("invoice_payments_invoice_idx").on(t.invoiceId, t.createdAt),
+    index("invoice_payments_org_received_idx").on(t.orgId, t.receivedOn),
     uniqueIndex("invoice_payments_checkout_uq").on(t.stripeCheckoutSessionId),
     uniqueIndex("invoice_payments_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
   ],
