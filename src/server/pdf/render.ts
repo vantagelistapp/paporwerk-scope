@@ -2,7 +2,7 @@ import "server-only";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
-import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
+import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
 import {
   PRIORITY_LABELS,
   PUNCH_STATUS_LABELS,
@@ -427,7 +427,8 @@ export async function renderDocumentPdf(s: DocumentSnapshot, o: RenderPdfOptions
     }
     doc.y += 6;
     const notes = [...p.assumptions];
-    if (p.validDays) notes.push(`Prepared for review; figures may need to be revisited after ${p.validDays} days.`);
+    const validity = pricingValidityNote(s.kind, p.validDays);
+    if (validity) notes.push(validity);
     if (p.notes) notes.push(p.notes);
     bullets(notes, "Calculation notes");
   };

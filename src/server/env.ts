@@ -55,6 +55,21 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  /**
+   * Online invoice payments ("Pay now" via Stripe Connect, money goes to the contractor's own Stripe
+   * account). OFF unless true AND STRIPE_SECRET_KEY + STRIPE_CONNECT_WEBHOOK_SECRET are set; live keys
+   * also need BILLING_LIVE_APPROVED=true. Full config: src/server/payments/core.ts, docs/PAYMENTS_SETUP.md.
+   */
+  INVOICE_PAYMENTS_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  /** whsec_… of the Connect webhook endpoint <APP_URL>/api/payments/webhook ("Events on Connected accounts"). */
+  STRIPE_CONNECT_WEBHOOK_SECRET: optionalSecret,
+  /** express (default) | standard — the kind of Stripe account contractors create when onboarding. */
+  STRIPE_CONNECT_ACCOUNT_TYPE: z.enum(["express", "standard"]).default("express"),
+  /** Two-letter country for new connected accounts (default US). */
+  STRIPE_CONNECT_COUNTRY: z.string().trim().length(2).default("US"),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
   /** Sign in with Google (OAuth client "Web application"). Feature is off unless both are set. */
   GOOGLE_CLIENT_ID: optionalSecret,

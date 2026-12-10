@@ -6,7 +6,7 @@ import type { OrgContext } from "./context";
 import { can, isProjectRestricted } from "./context";
 import { notFound } from "./errors";
 import {
-  acknowledgments, annotations, changeOrders, contractBaselines, documentRevisions, documents, estimates, projects, shareLinks, signatureRequests,
+  acknowledgments, annotations, changeOrders, contractBaselines, documentRevisions, documents, estimates, invoiceLines, invoicePayments, invoices, projects, shareLinks, signatureRequests,
 } from "./db/schema";
 
 /**
@@ -19,14 +19,15 @@ import {
  *    (project_members). `projects` rows and every table with a `projectId` column are filtered, so
  *    lists come back without unassigned projects and `owned()` answers "not found" for them.
  *  - Pricing visibility: without `pricing.view`, the money tables (estimates, change orders, contract
- *    baselines, documents and their revisions / share links / signature requests) read as empty and
+ *    baselines, documents and their revisions / share links / signature requests, invoices + lines +
+ *    payments) read as empty and
  *    `owned()` answers "not found".
  */
 type OrgTable = PgTable & { orgId: PgColumn; id: PgColumn };
 /** Anything carrying the org; role/user (from a session OrgContext) enable role scoping. */
 export type TenantCtx = Pick<OrgContext, "orgId"> & Partial<Pick<OrgContext, "userId" | "role" | "actualRole">>;
 
-const MONEY_TABLES = new Set<unknown>([estimates, changeOrders, contractBaselines, documents, documentRevisions, shareLinks, acknowledgments, signatureRequests]);
+const MONEY_TABLES = new Set<unknown>([estimates, changeOrders, contractBaselines, documents, documentRevisions, shareLinks, acknowledgments, signatureRequests, invoices, invoiceLines, invoicePayments]);
 
 /** SQL: the project ids this person is assigned to (as a subquery). */
 export function assignedProjectIds(ctx: TenantCtx) {

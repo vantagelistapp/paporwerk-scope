@@ -27,6 +27,8 @@ const FEATURE_LABELS: Record<keyof PlanLimits["features"], string> = {
   advancedTemplates: "Advanced trade templates",
   orgTemplates: "Organization templates",
   permissions: "Roles & permissions",
+  invoicing: "Estimates, invoices & payment tracking",
+  onlinePayments: "Online invoice payments (your own Stripe account)",
 };
 
 const RECOMMENDED = "pro";

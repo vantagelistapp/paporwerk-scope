@@ -63,6 +63,7 @@ import {
   type DocumentOptionsInput,
   type DocumentSnapshot,
   type SnapshotBlock,
+  type SnapshotBranding,
   type SnapshotObservation,
   type SnapshotPhoto,
   type SnapshotPricing,
@@ -125,11 +126,32 @@ const SCOPE_ASSUMPTIONS = [
   "Work areas will be accessible and cleared of personal property before work begins.",
 ];
 
-function addressLines(a: { addressLine1?: string | null; addressLine2?: string | null; city?: string | null; region?: string | null; postalCode?: string | null; country?: string | null }) {
+export function addressLines(a: { addressLine1?: string | null; addressLine2?: string | null; city?: string | null; region?: string | null; postalCode?: string | null; country?: string | null }) {
   const cityLine = [a.city, [a.region, a.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   return [a.addressLine1, a.addressLine2, cityLine, a.country].filter((x): x is string => !!x && !!x.trim());
 }
 const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Company header used by documents and invoices. `branded` = plan feature brandedDocuments AND the
+ * document's own useBranding option.
+ */
+export function orgBranding(org: typeof organizations.$inferSelect, branded: boolean): SnapshotBranding {
+  return {
+    name: org.name,
+    legalName: org.legalName,
+    email: org.email,
+    phone: org.phone,
+    website: org.website,
+    addressLines: addressLines(org),
+    licenseText: org.licenseText,
+    brandColor: branded && org.brandColor && HEX.test(org.brandColor) ? org.brandColor : "#1F3A5F",
+    footer: branded ? org.documentFooter : null,
+    logoKey: branded ? org.logoStorageKey : null,
+    branded,
+    poweredBy: !planFor(org.plan).features.brandedDocuments,
+  };
+}
 
 /* ═══════════════════════ Snapshot builder ═══════════════════════ */
 
@@ -619,20 +641,7 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
     title: meta.title,
     generatedAt: meta.generatedAt.toISOString(),
     preparedBy: preparer?.name ?? null,
-    org: {
-      name: org.name,
-      legalName: org.legalName,
-      email: org.email,
-      phone: org.phone,
-      website: org.website,
-      addressLines: addressLines(org),
-      licenseText: org.licenseText,
-      brandColor: branded && org.brandColor && HEX.test(org.brandColor) ? org.brandColor : "#1F3A5F",
-      footer: branded ? org.documentFooter : null,
-      logoKey: branded ? org.logoStorageKey : null,
-      branded,
-      poweredBy: !plan.features.brandedDocuments,
-    },
+    org: orgBranding(org, branded),
     customer: customer
       ? { name: customer.name, company: customer.company, email: customer.email, phone: customer.phone, addressLines: addressLines(customer) }
       : null,
@@ -648,7 +657,14 @@ export async function buildSnapshot(ctx: OrgContext, projectId: string, kind: Do
     sections,
     photos: snapPhotos,
     generalExclusions,
-    generalAssumptions: pricing ? [...generalAssumptions, "Pricing shown is preliminary, based on the quantities above, and is not an offer, contract or guaranteed price."] : generalAssumptions,
+    generalAssumptions: pricing
+      ? [
+          ...generalAssumptions,
+          kind === "estimate"
+            ? "Pricing is based on the quantities above. Work not described is excluded; changes after acceptance are handled by written change order."
+            : "Pricing shown is preliminary, based on the quantities above, and is not an offer, contract or guaranteed price.",
+        ]
+      : generalAssumptions,
     limitations: STANDARD_LIMITATIONS,
     disclaimer: DOCUMENT_DISCLAIMER,
     acknowledgmentStatement: acknowledgmentStatementFor(revisionCode),

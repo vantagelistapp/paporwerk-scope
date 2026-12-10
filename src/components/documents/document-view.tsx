@@ -4,7 +4,7 @@
  * pre-signed media URLs), so it always matches the PDF of the same revision.
  */
 import type { ReactNode } from "react";
-import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
+import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
 import { cn } from "@/components/ui/cn";
 import paper from "./paper.module.css";
 import {
@@ -351,7 +351,7 @@ export function DocumentView({
         </dl>
         <div>
           <h3 className="mb-2 text-sm font-semibold text-[var(--doc-brand)]">Calculation notes</h3>
-          <Bullets items={[...p.assumptions, ...(p.validDays ? [`Prepared for review; figures may need to be revisited after ${p.validDays} days.`] : []), ...(p.notes ? [p.notes] : [])]} />
+          <Bullets items={[...p.assumptions, ...(pricingValidityNote(s.kind, p.validDays) ? [pricingValidityNote(s.kind, p.validDays)!] : []), ...(p.notes ? [p.notes] : [])]} />
         </div>
       </div>
     );

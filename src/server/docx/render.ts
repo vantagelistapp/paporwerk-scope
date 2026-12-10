@@ -24,7 +24,7 @@ import {
   VerticalAlign,
   WidthType,
 } from "docx";
-import type { DocumentSnapshot, SnapshotBlock, SnapshotPhoto, SnapshotPricing, SnapshotScopeGroup } from "@/lib/contracts/document";
+import { pricingValidityNote, type DocumentSnapshot, type SnapshotBlock, type SnapshotPhoto, type SnapshotPricing, type SnapshotScopeGroup } from "@/lib/contracts/document";
 import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
@@ -298,7 +298,8 @@ export async function renderDocumentDocx(s: DocumentSnapshot, o: DocxRenderOptio
       ),
     );
     const notes = [...p.assumptions];
-    if (p.validDays) notes.push(`Prepared for review; figures may need to be revisited after ${p.validDays} days.`);
+    const validity = pricingValidityNote(s.kind, p.validDays);
+    if (validity) notes.push(validity);
     if (p.notes) notes.push(p.notes);
     if (notes.length) body.push(subHeading("Calculation notes"), ...bullets(notes));
   };

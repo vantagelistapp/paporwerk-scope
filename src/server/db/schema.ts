@@ -89,9 +89,23 @@ export const organizations = pgTable("organizations", {
   firstSubscribedAt: timestamp("first_subscribed_at", { withTimezone: true }),
   /** Last Checkout Session we created; expired before a new one is started so two checkouts can't both complete. */
   lastCheckoutSessionId: text("last_checkout_session_id"),
+  /* Invoicing (src/server/services/invoices.ts). */
+  /** Default payment terms for new invoices (PaymentTerms: due_on_receipt | net_7 | net_15 | net_30 | net_45 | net_60). */
+  invoiceDefaultTerms: text("invoice_default_terms").notNull().default("net_15"),
+  /** Default note printed on new invoices (e.g. "Thank you for your business. Checks payable to …"). */
+  invoiceNotes: text("invoice_notes"),
+  /** The contractor's own external payment page (any https URL), shown on invoices while online payments are off. */
+  paymentLinkUrl: text("payment_link_url"),
+  /** Stripe Connect (online invoice payments, src/server/payments): the contractor's connected account. */
+  stripeConnectAccountId: text("stripe_connect_account_id"),
+  /** none | pending | active | restricted — refreshed from Stripe (account.updated / return from onboarding). */
+  stripeConnectStatus: text("stripe_connect_status"),
+  stripeConnectChargesEnabled: boolean("stripe_connect_charges_enabled").notNull().default(false),
+  stripeConnectDetailsSubmitted: boolean("stripe_connect_details_submitted").notNull().default(false),
+  stripeConnectUpdatedAt: timestamp("stripe_connect_updated_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId)]);
+}, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId), uniqueIndex("organizations_stripe_connect_uq").on(t.stripeConnectAccountId)]);
 
 export const users = pgTable(
   "users",
@@ -235,10 +249,17 @@ export const customers = pgTable(
     region: text("region"),
     postalCode: text("postal_code"),
     notes: text("notes"),
+    /** Accounting sync (e.g. QuickBooks Online): provider name + the provider's customer id. Not used yet. */
+    externalProvider: text("external_provider"),
+    externalId: text("external_id"),
+    externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("customers_org_idx").on(t.orgId)],
+  (t) => [
+    index("customers_org_idx").on(t.orgId),
+    uniqueIndex("customers_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+  ],
 );
 
 export const properties = pgTable(
@@ -787,6 +808,18 @@ export const documents = pgTable(
     number: text("number").notNull(), // e.g. SOW-0007, unique per org
     title: text("title").notNull(),
     options: jsonb("options"), // DocumentOptions (organizeBy, includePricing, includePhotos...)
+    /**
+     * Estimates (kind "estimate"): the contractor's record of sending it and the client's answer when
+     * it was given outside the app (paper, phone, email). An e-signature on the approved revision also
+     * counts as acceptance (see src/lib/invoicing/estimate-status.ts). Null for other kinds.
+     */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    clientResponse: text("client_response"), // accepted | declined
+    clientResponseAt: timestamp("client_response_at", { withTimezone: true }),
+    clientResponseMethod: text("client_response_method"), // in_person | paper | email | phone | other
+    clientResponseNote: text("client_response_note"),
+    clientResponseBy: uuid("client_response_by").references(() => users.id, { onDelete: "set null" }),
+    clientResponseRevisionId: uuid("client_response_revision_id"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -926,6 +959,170 @@ export const signatureRequests = pgTable(
     // At most one open or completed signature per revision.
     uniqueIndex("signature_requests_revision_active_uq").on(t.revisionId).where(sql`status in ('pending', 'signed')`),
   ],
+);
+
+/* ───────────────────────────── Invoicing ───────────────────────────── */
+
+const externalRef = () => ({
+  /** Accounting sync (e.g. "quickbooks"): provider + the provider's id for this record. Not used yet. */
+  externalProvider: text("external_provider"),
+  externalId: text("external_id"),
+  externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
+});
+
+/**
+ * Invoices. Numbered INV-0001 per org (org_counters key "invoice"). Lines/amounts are editable only
+ * while draft. Status: draft → sent → partially_paid → paid, or void; "overdue" is derived from dueDate.
+ * amountPaid / balanceDue are recomputed from invoice_payments (status "recorded") on every change.
+ * The public client link stores sha256("invoice:" + token) like share / signing links.
+ */
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    number: text("number").notNull(),
+    status: text("status").notNull().default("draft"), // draft | sent | partially_paid | paid | void
+    billingType: text("billing_type").notNull().default("lines"), // full | deposit | progress | lines
+    title: text("title"),
+    issueDate: date("issue_date").notNull(),
+    terms: text("terms").notNull().default("net_15"),
+    dueDate: date("due_date").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    /** Rate applied to taxable custom lines (contract-derived lines carry their share of the contract's tax). */
+    taxRatePct: pct("tax_rate_pct").notNull().default("0"),
+    subtotal: money("subtotal").notNull().default("0"),
+    taxTotal: money("tax_total").notNull().default("0"),
+    total: money("total").notNull().default("0"),
+    amountPaid: money("amount_paid").notNull().default("0"),
+    balanceDue: money("balance_due").notNull().default("0"),
+    billTo: jsonb("bill_to"), // InvoiceParty snapshot of the customer at creation (editable while draft)
+    notes: text("notes"),
+    /** How the invoice was derived: contract source, contract total, already invoiced, percent / amount. */
+    basis: jsonb("basis"),
+    /** Set when someone confirmed billing beyond the contract value (with the amount over). */
+    overContractAmount: money("over_contract_amount"),
+    overContractConfirmedAt: timestamp("over_contract_confirmed_at", { withTimezone: true }),
+    overContractConfirmedBy: uuid("over_contract_confirmed_by").references(() => users.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
+    voidReason: text("void_reason"),
+    publicTokenHash: text("public_token_hash"),
+    publicLinkCreatedAt: timestamp("public_link_created_at", { withTimezone: true }),
+    publicLinkRevokedAt: timestamp("public_link_revoked_at", { withTimezone: true }),
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    /** Last Stripe Checkout Session started from the public page (online payments). */
+    lastCheckoutSessionId: text("last_checkout_session_id"),
+    ...externalRef(),
+    /** QuickBooks-style optimistic-concurrency token of the external record. */
+    externalSyncToken: text("external_sync_token"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("invoices_org_number_uq").on(t.orgId, t.number),
+    uniqueIndex("invoices_token_uq").on(t.publicTokenHash),
+    uniqueIndex("invoices_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+    index("invoices_org_status_idx").on(t.orgId, t.status, t.dueDate),
+    index("invoices_project_idx").on(t.orgId, t.projectId),
+  ],
+);
+
+/**
+ * Invoice lines. amount = round2(quantity × unitPrice) (may be negative: "less previously invoiced").
+ * taxAmount is the line's tax: a contract-derived line carries its exact share of the contract's tax;
+ * a custom taxable line gets round2(amount × invoice.taxRatePct). sourceType/sourceId record what the
+ * line bills (contract, baseline_item, change_order, estimate_line, previous) for double-billing checks.
+ */
+export const invoiceLines = pgTable(
+  "invoice_lines",
+  {
+    id: id(),
+    orgId: orgRef(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    kind: text("kind").notNull().default("custom"), // contract | change_order | item | deposit | progress | previous | custom
+    description: text("description").notNull(),
+    detail: text("detail"),
+    quantity: qty("quantity").notNull().default("1"),
+    unit: text("unit"),
+    unitPrice: money("unit_price").notNull().default("0"),
+    amount: money("amount").notNull().default("0"),
+    taxable: boolean("taxable").notNull().default(false),
+    taxAmount: money("tax_amount").notNull().default("0"),
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    /** Accounting sync line id (e.g. QuickBooks Line.Id). */
+    externalLineId: text("external_line_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("invoice_lines_invoice_idx").on(t.invoiceId, t.sortOrder), index("invoice_lines_source_idx").on(t.orgId, t.sourceType, t.sourceId)],
+);
+
+/**
+ * Payments against an invoice. Manual (cash, check, ACH/bank, card, other) or online (Stripe Checkout
+ * on the contractor's connected account). Removal is soft (status "removed" + who/why) so the audit
+ * trail stays complete; only "recorded" payments count toward amountPaid.
+ */
+export const invoicePayments = pgTable(
+  "invoice_payments",
+  {
+    id: id(),
+    orgId: orgRef(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    method: text("method").notNull(), // cash | check | ach | card | other | stripe
+    receivedOn: date("received_on").notNull(),
+    reference: text("reference"), // check number, transfer reference…
+    note: text("note"),
+    source: text("source").notNull().default("manual"), // manual | stripe
+    status: text("status").notNull().default("recorded"), // recorded | removed
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id, { onDelete: "set null" }),
+    removeReason: text("remove_reason"),
+    stripeCheckoutSessionId: text("stripe_checkout_session_id"),
+    stripePaymentIntentId: text("stripe_payment_intent_id"),
+    stripeEventId: text("stripe_event_id"),
+    ...externalRef(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("invoice_payments_invoice_idx").on(t.invoiceId, t.createdAt),
+    uniqueIndex("invoice_payments_checkout_uq").on(t.stripeCheckoutSessionId),
+    uniqueIndex("invoice_payments_external_uq").on(t.orgId, t.externalProvider, t.externalId).where(sql`external_id is not null`),
+  ],
+);
+
+/** Stripe Connect webhook events already applied (idempotency for /api/payments/webhook). */
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: text("id").primaryKey(), // Stripe event id (evt_…)
+    type: text("type").notNull(),
+    account: text("account"), // connected account id (acct_…)
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "set null" }),
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+    outcome: text("outcome").notNull().default("applied"), // applied | ignored
+    stripeCreatedAt: timestamp("stripe_created_at", { withTimezone: true }),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("payment_events_org_idx").on(t.orgId, t.processedAt)],
 );
 
 /* ───────────────────────────── Platform ───────────────────────────── */

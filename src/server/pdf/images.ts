@@ -78,3 +78,8 @@ export async function prepareImages(s: DocumentSnapshot, opts: { concurrency?: n
   );
   return out;
 }
+
+/** Logo (branded) + PAPORWERK mark only — for documents without photos (invoices). */
+export async function prepareBrandImages(org: Pick<DocumentSnapshot["org"], "branded" | "logoKey">): Promise<PdfImages> {
+  return prepareImages({ sections: [], photos: [], org } as unknown as DocumentSnapshot);
+}

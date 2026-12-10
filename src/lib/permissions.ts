@@ -35,6 +35,15 @@ export const PERMISSIONS = {
   "documents.create": EDITORS,
   "documents.approve": EDITORS,
   "documents.send": EDITORS,
+  /** Estimates & invoices (money): field techs never see them; viewers read only. */
+  "invoices.view": OFFICE,
+  "invoices.edit": EDITORS,
+  /** Record a manual payment (cash, check, ACH, card, other) against an invoice. */
+  "payments.record": EDITORS,
+  /** Remove a recorded payment (kept in the audit trail). */
+  "payments.remove": ADMINS,
+  /** Online payments (Stripe Connect onboarding) and the external payment link. */
+  "payments.manage": ADMINS,
   "changeOrders.view": OFFICE,
   "changeOrders.edit": EDITORS,
   "changeOrders.send": EDITORS,

@@ -24,6 +24,8 @@ const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
   { key: "advancedTemplates", label: "Advanced templates" },
   { key: "orgTemplates", label: "Organization templates" },
   { key: "permissions", label: "Team roles & permissions" },
+  { key: "invoicing", label: "Estimates & invoices" },
+  { key: "onlinePayments", label: "Online invoice payments" },
 ];
 
 const STATUS: Record<string, { label: string; tone: "success" | "info" | "warning" | "danger" | "neutral" }> = {
