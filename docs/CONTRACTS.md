@@ -1,5 +1,32 @@
 # Shared contract changelog
 
+## 1.9.0 — 2026-12-10 (integrations: QuickBooks Online + Google Calendar)
+- Migration `0017_integrations` (additive):
+  - New table `integration_connections`: org; provider `quickbooks` | `google_calendar`; `user_id` null for org-wide QuickBooks, set for per-user Google; status connected | needs_reauth | disconnected; external account id/name; environment; scopes; AES-256-GCM `access_token_enc` / `refresh_token_enc` with expiries and `key_id`; `settings` jsonb; connected/disconnected/last sync/last error. Partial unique indexes: one per org+provider (org-wide), one per org+provider+user (per user).
+  - New table `integration_sync_log`: entity type/id/label, action, status pending | retrying | success | warning | failed | skipped, attempt, error, external id, next attempt.
+  - `invoices.external_sync_hash` (content hash of the last pushed invoice, or `void`).
+  - The existing `external_*` columns on customers/invoices/invoice_lines/invoice_payments and `schedule_event_sync` are now written.
+- Permissions:
+  - `integrations.view` (all roles); the QuickBooks card also needs `invoices.view`.
+  - `integrations.manage` (owner/admin): connect, disconnect, settings, Sync now.
+  - `integrations.sync` (owner/admin/estimator): retry one invoice.
+  - `integrations.calendar` (all roles): connect your own Google Calendar.
+- Plan feature `accountingSync` (Pro and Business).
+- Modules `src/server/integrations/`:
+  - `config`, `crypto`, `oauth-state`, `errors`, `http`, `connections`, `hooks`, `oauth-handlers`.
+  - `quickbooks/{mapping,client,sync}`, `google/{mapping,client,sync}`.
+  - Service `services/integrations.ts`.
+  - OAuth state is HMAC-signed, expires in 10 minutes, is bound to the session (plus an httpOnly nonce cookie) and is single-use. Google also uses PKCE.
+- Hooks: `markInvoiceSent`, `voidInvoice`, `recordPayment`, `removePayment`, Stripe `processPaymentEvent` and schedule create/update/status/delete enqueue syncs (never throw).
+- Jobs `qbo.sync` and `gcal.sync` (lazy handlers, own retry/backoff, at most 6 attempts).
+- Notification kinds `integration.reauth` and `integration.sync_failed` (category system).
+- Routes:
+  - `/app/more/integrations`.
+  - API `GET /api/integrations/[provider]/start` and `GET /api/integrations/[provider]/callback`, where provider is `quickbooks` | `google-calendar`.
+  - The invoice page shows a QuickBooks sync card.
+- Env: `INTEGRATIONS_ENCRYPTION_KEY`, `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS`, `QUICKBOOKS_ENABLED`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_ENVIRONMENT` (sandbox), `QBO_MINOR_VERSION` (75), `INTEGRATIONS_LIVE_APPROVED`, `GOOGLE_CALENDAR_ENABLED`; test-only `QBO_OAUTH_BASE`, `QBO_API_BASE`, `GOOGLE_OAUTH_BASE`, `GOOGLE_CALENDAR_API_BASE`, `INTEGRATIONS_ALLOW_ENDPOINT_OVERRIDE`.
+- Script `integrations:rotate-key`. Setup doc: `docs/INTEGRATIONS_SETUP.md`.
+
 ## 1.8.0 — 2026-12-10 (native app shell + push notifications)
 - Migration `0016_native_push` (additive): new tables `push_devices` (org, user, platform ios|android|web, token — FCM token / APNs hex token / Web Push endpoint, unique `(platform, token)`; `web_keys` {p256dh, auth}; app_version, label, last_seen/last_success, failure_count, last_error, `disabled_at` + `disabled_reason` user|signed_out|invalid_token|rotated) and `notification_preferences` (org × user, `prefs` jsonb `{category: {inApp, push}}`).
 - Notification categories (`src/lib/notifications/categories.ts`): schedule, signatures, payments, team (+ non-configurable `system`). `notify()` now honours preferences (both channels off → no row; in-app off → row stored read), enqueues `notifications.deliver` inside the caller's transaction (`enqueue(..., {tx, maxAttempts})`) and kicks the queue with `after()` (`kickJobs()`); `NotificationChannel.enabled?()`; helpers `preferencesFor`, `membersWith(orgId, permission)`. New kinds: `signature.signed|declined|change_order_signed|change_order_declined`, `invoice.payment|payment_online|paid`, `team.joined`, `system.test`.

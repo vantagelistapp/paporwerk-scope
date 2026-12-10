@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle, Ban, Check, Copy, Link2, Loader2, Pencil, Plus, RotateCcw, Send, Share2, Trash2, Wallet, XCircle,
@@ -61,6 +61,12 @@ function useRun() {
 }
 
 const fmtTs = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const noopSubscribe = () => () => {};
+/** A timestamp in the viewer's own time zone. Rendered after hydration only, so the server (UTC) and the browser never disagree. */
+function LocalTs({ iso }: { iso: string | null }) {
+  const text = useSyncExternalStore(noopSubscribe, () => fmtTs(iso), () => "");
+  return <time dateTime={iso ?? undefined}>{text}</time>;
+}
 
 /** Primary actions for one invoice: send / share link, record payment, move back to draft, void. */
 export function InvoiceManager(p: InvoiceManagerProps) {
@@ -156,7 +162,7 @@ export function InvoiceManager(p: InvoiceManagerProps) {
               <p className="text-[15px] font-semibold">Client link</p>
               <p className="text-sm text-muted">
                 {p.link?.active
-                  ? `Active since ${fmtTs(p.link.createdAt)} · ${p.link.viewCount ? `viewed ${p.link.viewCount}×${p.link.lastViewedAt ? `, last ${fmtTs(p.link.lastViewedAt)}` : ""}` : "not opened yet"}`
+                  ? <>Active since <LocalTs iso={p.link.createdAt} /> · {p.link.viewCount ? <>viewed {p.link.viewCount}×{p.link.lastViewedAt ? <>, last <LocalTs iso={p.link.lastViewedAt} /></> : null}</> : "not opened yet"}</>
                   : p.link
                     ? "Withdrawn. The old link shows a “withdrawn” message."
                     : "No link yet."}
@@ -330,7 +336,7 @@ export function PaymentsList({ rows, currency, canRemove, removeAction }: { rows
                   {fmtIsoDate(r.receivedOn)}{r.source === "stripe" ? " · paid online" : r.createdByName ? ` · recorded by ${r.createdByName}` : ""}
                 </p>
                 {r.note ? <p className="mt-0.5 text-sm text-muted">{r.note}</p> : null}
-                {removed ? <p className="mt-0.5 text-xs text-danger">Removed {r.removedAt ? fmtTs(r.removedAt) : ""}{r.removedByName ? ` by ${r.removedByName}` : ""}{r.removeReason ? ` — ${r.removeReason}` : ""}</p> : null}
+                {removed ? <p className="mt-0.5 text-xs text-danger">Removed {r.removedAt ? <LocalTs iso={r.removedAt} /> : null}{r.removedByName ? ` by ${r.removedByName}` : ""}{r.removeReason ? ` — ${r.removeReason}` : ""}</p> : null}
               </div>
               <span className={cn("tabular text-[15px] font-semibold", removed ? "text-subtle line-through" : "text-success")}>{formatMoney(r.amount, currency)}</span>
               {canRemove && !removed ? (

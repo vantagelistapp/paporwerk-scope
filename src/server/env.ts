@@ -111,6 +111,48 @@ const schema = z.object({
   APP_LINKS_IOS_APP_IDS: optionalSecret,
   /** Build-time only (capacitor.config.ts): the URL the native shell loads; defaults to APP_URL. */
   CAP_SERVER_URL: optionalSecret,
+  /**
+   * Integrations (src/server/integrations/config.ts parses these; docs/INTEGRATIONS_SETUP.md).
+   * OAuth tokens are encrypted with INTEGRATIONS_ENCRYPTION_KEY (32 bytes as 64 hex chars or base64,
+   * or any 32+ char secret, stretched with HKDF). Unset: a key derived from APP_SECRET via HKDF.
+   * INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS: comma-separated old keys still accepted for decryption.
+   */
+  INTEGRATIONS_ENCRYPTION_KEY: optionalSecret,
+  INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS: optionalSecret,
+  /** QuickBooks Online: OFF unless true AND QBO_CLIENT_ID + QBO_CLIENT_SECRET are set. */
+  QUICKBOOKS_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  QBO_CLIENT_ID: optionalSecret,
+  QBO_CLIENT_SECRET: optionalSecret,
+  /** sandbox (default) | production. Production also needs INTEGRATIONS_LIVE_APPROVED=true. */
+  QBO_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+  /** Accounting API minor version sent on every request (75 = minimum since Aug 2025). */
+  QBO_MINOR_VERSION: z.coerce.number().int().min(75).default(75),
+  /** Owner approval to talk to REAL QuickBooks companies (production). */
+  INTEGRATIONS_LIVE_APPROVED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  /** Google Calendar push sync: OFF unless true AND GOOGLE_CLIENT_ID/SECRET are set (same OAuth client as sign-in). */
+  GOOGLE_CALENDAR_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  /**
+   * Test-only endpoint overrides (mock servers): QBO_OAUTH_BASE, QBO_API_BASE, GOOGLE_OAUTH_BASE,
+   * GOOGLE_CALENDAR_API_BASE. Honoured outside production, or with INTEGRATIONS_ALLOW_ENDPOINT_OVERRIDE=true;
+   * never with QBO_ENVIRONMENT=production.
+   */
+  QBO_OAUTH_BASE: optionalSecret,
+  QBO_API_BASE: optionalSecret,
+  GOOGLE_OAUTH_BASE: optionalSecret,
+  GOOGLE_CALENDAR_API_BASE: optionalSecret,
+  INTEGRATIONS_ALLOW_ENDPOINT_OVERRIDE: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
   REGISTRATION_OPEN: z
     .string()
     .optional()

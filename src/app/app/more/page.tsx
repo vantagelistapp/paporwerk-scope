@@ -1,4 +1,4 @@
-import { Bell, BellDot, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
+import { Blocks, Bell, BellDot, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
 import { termsLabel } from "@/lib/invoicing/terms";
 import type { LucideIcon } from "lucide-react";
 import { requireSession } from "@/server/auth/session";
@@ -26,6 +26,7 @@ export default async function MorePage() {
         { href: "/app/more/templates", label: "Templates", meta: "By trade", icon: LayoutTemplate, perm: "templates.view" },
         { href: "/app/more/team", label: "Team", meta: "Members & roles", icon: Users, perm: "team.view" },
         { href: "/app/more/payments", label: "Payments & invoices", meta: termsLabel(s.org.invoiceDefaultTerms), icon: CreditCard, perm: "invoices.view" },
+        { href: "/app/more/integrations", label: "Integrations", meta: "QuickBooks · Google Calendar", icon: Blocks, perm: "integrations.view" },
         { href: "/app/more/plan", label: "Plan & usage", meta: plan.name, icon: Gauge, perm: "org.view" },
         { href: "/app/more/ai", label: "AI drafting", meta: s.org.aiDraftingEnabled ? "On" : "Off", icon: Sparkles, perm: "org.view" },
         { href: "/app/more/export", label: "Export data", icon: Download, perm: "org.view" },

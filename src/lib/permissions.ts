@@ -74,6 +74,17 @@ export const PERMISSIONS = {
   "org.settings": ADMINS,
   "billing.manage": ADMINS,
   "ai.settings": ADMINS,
+  /**
+   * Integrations screen (More → Integrations). Everyone opens it (Google Calendar is per person);
+   * the QuickBooks part is only shown to roles that see money (invoices.view).
+   */
+  "integrations.view": ALL,
+  /** Connect / disconnect QuickBooks, choose its settings, "Sync now" for the whole company. */
+  "integrations.manage": ADMINS,
+  /** Retry the QuickBooks sync of one invoice from its page. */
+  "integrations.sync": EDITORS,
+  /** Connect my own Google Calendar (my assigned schedule events are pushed to it). */
+  "integrations.calendar": ALL,
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

@@ -234,6 +234,8 @@ export async function processPaymentEvent(event: StripeEvent & { account?: strin
     const { orgId, inv, payment } = paid as { orgId: string; inv: InvoiceRow; payment: { id: string; amount: string } };
     const { notifyPaymentReceived } = await import("@/server/services/invoices");
     await notifyPaymentReceived({ orgId }, inv, payment, "online");
+    const { afterPaymentChange } = await import("@/server/integrations/hooks");
+    await afterPaymentChange(orgId, payment.id);
   }
   return result;
 }

@@ -17,6 +17,7 @@
     "worker": "tsx --require ./scripts/worker-preload.cjs scripts/worker.ts",
     "e2e": "tests/e2e/run.sh",
     "reminders": "tsx --require ./scripts/worker-preload.cjs scripts/sweep-reminders.ts",
+    "integrations:rotate-key": "tsx scripts/rotate-integration-keys.ts",
     "push:vapid": "tsx scripts/generate-vapid-keys.ts",
     "native:assets": "node scripts/native-assets.mjs",
     "native:sync": "node scripts/native-sync.mjs",

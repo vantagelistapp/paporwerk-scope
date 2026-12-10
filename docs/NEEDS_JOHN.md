@@ -34,7 +34,7 @@ Full steps: **docs/NATIVE_APP.md**. Everything is built and OFF; nothing sends a
   - Unsaved markup is kept on the device (local storage) until saved or discarded.
 
 ## Scheduling
-- **Nothing to buy or switch on.** Calendar subscriptions use a free private iCal link (Google / Apple / Outlook). Google Calendar two-way sync is not built; the `schedule_event_sync` table is ready for it (would need a Google Cloud OAuth app with the Calendar scope + Google's verification).
+- **Nothing to buy or switch on.** Calendar subscriptions use a free private iCal link (Google / Apple / Outlook). Google Calendar push sync is now built (see Integrations below).
 - **Run the worker** (`npm run worker`, already a Railway service if you set one up) so reminders go out on time. Without it, reminders still go out, but only when someone is using the app (checked at most once a minute). Alternative: a Railway cron calling `npm run reminders` every minute.
 - Reminders are **in-app** only for now (bell + inbox). Push to phones plugs into `notify()` with the native app.
 - Decisions made on your behalf (say "fine" or change):
@@ -62,7 +62,33 @@ Full steps: **docs/NATIVE_APP.md**. Everything is built and OFF; nothing sends a
   - "Send" = a secure link the contractor copies or shares from the phone's share sheet — the app sends no emails.
   - An estimate "expires" `validDays` after it was first issued (share link, signature request or "Mark as sent") if the client hasn't answered.
 - Real-device check: the native share sheet on iPhone/Android (headless tests can only check Copy).
-- QuickBooks sync is not built; the tables carry external-id columns ready for it.
+- QuickBooks sync is now built (see Integrations below).
+
+## Integrations: QuickBooks Online + Google Calendar
+Full steps: **docs/INTEGRATIONS_SETUP.md**. Both are built and **OFF**. Tested only against mocked Intuit/Google servers, never real accounts.
+- **Accounts / keys (free)**:
+  - **Intuit developer account** + an app with the Accounting scope: `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QUICKBOOKS_ENABLED=true`. It stays on the **sandbox** company until you change it.
+  - In Google Cloud (same OAuth client as Google sign-in): enable the Calendar API, add the redirect URI and the scope, and set `GOOGLE_CALENDAR_ENABLED=true`.
+  - Set a dedicated `INTEGRATIONS_ENCRYPTION_KEY` (`openssl rand -hex 32`) before anyone connects.
+- **Approvals before real use**:
+  - Intuit's **production app assessment**: privacy policy, EULA, questionnaire. Then set production keys, `QBO_ENVIRONMENT=production` and **`INTEGRATIONS_LIVE_APPROVED=true`**; real QuickBooks companies are refused without that flag.
+  - Google **sensitive-scope verification**: privacy policy mentioning Calendar data, verified domain, demo video. Until then there is an "unverified app" warning and a 100-test-user cap.
+  - **Legal**: the privacy policy needs a line about QuickBooks and Google Calendar data. The wording is yours.
+- **Run the worker** (`npm run worker`) so retries happen on schedule.
+- **Real-account tests needed**:
+  - Connect a real Intuit sandbox company: send, pay and void an invoice; also try a taxed invoice.
+  - Connect a real Google account (phone + desktop) and check that events appear, move and disappear.
+- **Decisions made on your behalf** (say "fine" or change):
+  - QuickBooks on **Pro and Business**. Google Calendar on **every plan**.
+  - Only **owners/admins** connect, disconnect or change QuickBooks settings. Estimators can press "Retry sync" on an invoice. Field techs never see QuickBooks. Everyone can connect their own Google Calendar.
+  - **One way only** (Paporwerk → QuickBooks / Google). QuickBooks webhooks and pulling changes back are not built.
+  - **Auto-sync on** by default: sent invoices, payments, removed payments (voided) and voids. **Drafts never sync. Nothing is ever deleted in QuickBooks**; voids are voids.
+  - **Customer matching**: by display name, then by email. Matched QuickBooks customers are never edited. Later changes to a client's details here are not pushed.
+  - Every invoice line is booked to **one product/service you choose** (no per-line mapping).
+  - Tax default: **"Use the tax on my invoice"** (taxable lines + the invoice's tax total). Taxed invoices are supported for **US QuickBooks companies only**. Multi-currency is refused.
+  - Failed syncs are tried 6 times over about 15 minutes (longer if QuickBooks asks us to slow down), then **owners/admins get a notification** and the invoice shows "Sync failed — retry".
+  - Google uses the narrowest scope (`calendar.app.created`): events go to a separate **"Paporwerk Scope · <company>" calendar**. Cancelled events are removed, and completed ones stay, marked "Completed". Edits made in Google are overwritten.
+  - **Disconnecting Google keeps that calendar** in the person's account. Disconnecting QuickBooks keeps everything already synced.
 
 # What needs John (eight-feature build, Dec 2026)
 

@@ -14,6 +14,7 @@ import {
 } from "@/lib/schedule/events";
 import { addDays, dayKey, fmtDay, fmtTime, isDayKey, isHhmm, isValidTimeZone, nextWorkdays, orgTimeZone, startOfDay, zonedToUtc } from "@/lib/schedule/time";
 import { notify } from "./notifications";
+import { afterEventsChange, beforeEventDelete } from "@/server/integrations/hooks";
 
 /**
  * Scheduling: site visits, work days, inspections, estimate appointments and meetings, with crew
@@ -395,6 +396,7 @@ export async function createEvent(ctx: OrgContext, input: EventInputT) {
     }, { tx, skipActor: true });
     return rows;
   });
+  await afterEventsChange(ctx.orgId, created.map((e) => e.id));
   const conflicts = await findConflicts(ctx, created, people.map((p) => p.userId), created.map((e) => e.id));
   return { events: created, conflicts };
 }
@@ -444,6 +446,7 @@ export async function updateEvent(ctx: OrgContext, id: string, input: EventInput
     }
     return e;
   });
+  await afterEventsChange(ctx.orgId, [updated.id]);
   const conflicts = await findConflicts(ctx, [updated], people.map((p) => p.userId), [updated.id]);
   return { event: updated, conflicts };
 }
@@ -462,7 +465,7 @@ export async function setEventStatus(ctx: OrgContext, id: string, statusInput: E
   }
   const tz = await getOrgTimeZone(ctx);
   const now = new Date();
-  return db.transaction(async (tx) => {
+  const changed = await db.transaction(async (tx) => {
     const [e] = await tx
       .update(scheduleEvents)
       .set({
@@ -487,12 +490,15 @@ export async function setEventStatus(ctx: OrgContext, id: string, statusInput: E
     }
     return e;
   });
+  await afterEventsChange(ctx.orgId, [changed.id]);
+  return changed;
 }
 
 export async function deleteEvent(ctx: OrgContext, id: string) {
   assertCan(ctx, "schedule.edit");
   const cur = await owned(ctx, scheduleEvents, id, "Event");
   const tz = await getOrgTimeZone(ctx);
+  const afterDelete = await beforeEventDelete(ctx.orgId, cur.id);
   await db.transaction(async (tx) => {
     const crew = (await tx.select({ userId: scheduleEventAssignees.userId }).from(scheduleEventAssignees).where(and(eq(scheduleEventAssignees.orgId, ctx.orgId), eq(scheduleEventAssignees.eventId, cur.id)))).map((r) => r.userId);
     await tx.delete(scheduleEvents).where(inOrg(ctx, scheduleEvents, eq(scheduleEvents.id, cur.id)));
@@ -501,6 +507,7 @@ export async function deleteEvent(ctx: OrgContext, id: string) {
       await notify(ctx, crew, { kind: "schedule.cancelled", title: `Cancelled: ${cur.title}`, body: whenLabel(cur, tz), link: "/app/schedule", entity: { type: "schedule_event", id: cur.id } }, { tx, skipActor: true });
     }
   });
+  await afterDelete();
 }
 
 /* ─────────── Reminders ─────────── */

@@ -8,6 +8,11 @@ import { requirePermission } from "@/server/auth/session";
 import { can } from "@/server/context";
 import { AppError } from "@/server/errors";
 import { getInvoice, invoicingEnabled } from "@/server/services/invoices";
+import { invoiceSyncStatus } from "@/server/services/integrations";
+import { getOrgTimeZone } from "@/server/services/schedule";
+import { InvoiceSyncCard } from "@/components/integrations/invoice-sync";
+import { retryInvoiceSyncAction } from "@/app/app/more/integrations/actions";
+import { dayKey, fmtDay, fmtTime } from "@/lib/schedule/time";
 import { buildInvoiceDocument, invoiceLogoUrl } from "@/server/services/invoice-public";
 import { dec, formatMoney, money2 } from "@/lib/calc/decimal";
 import { daysOverdue } from "@/lib/invoicing/math";
@@ -60,6 +65,9 @@ export default async function InvoicePage({ params }: { params: Promise<{ invoic
   const isDraft = inv.status === "draft";
   const recorded = v.payments.filter((p) => p.status === "recorded");
   const money = (x: string) => formatMoney(x, inv.currency);
+  const sync = await invoiceSyncStatus(ctx, inv.id).catch(() => null);
+  const tz = sync ? await getOrgTimeZone(ctx) : null;
+  const syncWhen = sync?.at && tz ? `${fmtDay(dayKey(sync.at, tz), { month: "short", day: "numeric" })}, ${fmtTime(sync.at, tz)}` : null;
 
   return (
     <div>
@@ -123,6 +131,8 @@ export default async function InvoicePage({ params }: { params: Promise<{ invoic
               removeLine: removeLineAction.bind(null, pid, inv.id),
             }}
           />
+
+          {sync ? <InvoiceSyncCard invoiceId={inv.id} v={{ state: sync.state, when: syncWhen, error: sync.error, canRetry: sync.canRetry, sandbox: sync.environment === "sandbox" }} retry={retryInvoiceSyncAction} /> : null}
 
           {isDraft && editable ? (
             <Panel icon={<ListOrdered />} title="Lines & details">

@@ -40,6 +40,8 @@ export async function enqueueMany(type: string, items: { payload: Record<string,
 const LAZY_HANDLERS: Record<string, () => Promise<unknown>> = {
   "notifications.deliver": () => import("@/server/services/notifications"),
   "push.send": () => import("@/server/services/push"),
+  "qbo.sync": () => import("@/server/integrations/quickbooks/sync"),
+  "gcal.sync": () => import("@/server/integrations/google/sync"),
 };
 
 export async function runPendingJobs(limit = 10): Promise<number> {

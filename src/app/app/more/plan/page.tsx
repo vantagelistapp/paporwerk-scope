@@ -26,6 +26,7 @@ const FEATURE_ROWS: { key: keyof PlanLimits["features"]; label: string }[] = [
   { key: "permissions", label: "Team roles & permissions" },
   { key: "invoicing", label: "Estimates & invoices" },
   { key: "onlinePayments", label: "Online invoice payments" },
+  { key: "accountingSync", label: "QuickBooks Online sync" },
 ];
 
 const STATUS: Record<string, { label: string; tone: "success" | "info" | "warning" | "danger" | "neutral" }> = {

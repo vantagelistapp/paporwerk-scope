@@ -5,6 +5,8 @@ import { enforceBillingGrace } from "@/server/billing";
 import "@/server/services/ai-drafting";
 import "@/server/services/notifications";
 import "@/server/services/push";
+import "@/server/integrations/quickbooks/sync";
+import "@/server/integrations/google/sync";
 import { sweepDueReminders } from "@/server/services/schedule";
 
 const GRACE_SWEEP_MS = 15 * 60_000;

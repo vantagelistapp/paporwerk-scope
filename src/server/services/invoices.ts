@@ -50,6 +50,7 @@ import { computeProjectPricing } from "./estimates";
 import { acceptedEstimate, pricingOf } from "./estimate-flow";
 import { addressLines } from "./documents";
 import { membersWith, notify } from "./notifications";
+import { afterInvoiceChange, afterPaymentChange } from "@/server/integrations/hooks";
 
 /**
  * Invoices: created from the project's contract (approved / signed Scope of Work, or an accepted
@@ -571,7 +572,7 @@ async function overCheckFor(ctx: OrgContext, tx: DbOrTx, inv: InvoiceRow): Promi
 export async function markInvoiceSent(ctx: OrgContext, id: string, opts: { confirmOverContract?: boolean } = {}): Promise<InvoiceRow> {
   assertEdit(ctx);
   assertCan(ctx, "documents.send");
-  return db.transaction(async (tx) => {
+  const sent = await db.transaction(async (tx) => {
     const inv = await lockInvoice(ctx, tx, id);
     if (inv.status !== "draft") {
       if (inv.status === "void") throw invalid("This invoice is void.");
@@ -597,6 +598,8 @@ export async function markInvoiceSent(ctx: OrgContext, id: string, opts: { confi
     await audit(ctx, "invoice.send", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, total: inv.total, ...(check.over ? { overContract: check.overBy } : {}) }, tx);
     return u;
   });
+  if (sent.status !== "draft") await afterInvoiceChange(ctx.orgId, sent.id);
+  return sent;
 }
 
 /** sent → draft (to correct it). Only without recorded payments. */
@@ -616,7 +619,7 @@ export async function reopenInvoice(ctx: OrgContext, id: string): Promise<Invoic
 export async function voidInvoice(ctx: OrgContext, id: string, reason: string): Promise<InvoiceRow> {
   assertEdit(ctx);
   const why = z.string().trim().min(2, "Say why the invoice is void").max(500).parse(reason);
-  return db.transaction(async (tx) => {
+  const voided = await db.transaction(async (tx) => {
     const inv = await lockInvoice(ctx, tx, id);
     const problem = canTransition(inv.status as InvoiceStatus, "void", { paid: inv.amountPaid, lineCount: 1, total: inv.total });
     if (problem) throw invalid(problem);
@@ -629,6 +632,8 @@ export async function voidInvoice(ctx: OrgContext, id: string, reason: string): 
     await audit(ctx, "invoice.void", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, total: inv.total, reason: why }, tx);
     return u;
   });
+  await afterInvoiceChange(ctx.orgId, voided.id);
+  return voided;
 }
 
 /* ═══════════════════════ Payments ═══════════════════════ */
@@ -721,6 +726,7 @@ export async function recordPayment(ctx: OrgContext, invoiceId: string, input: P
     return { payment: p, invoice: u };
   });
   await notifyPaymentReceived(ctx, res.invoice, res.payment, "manual");
+  await afterPaymentChange(ctx.orgId, res.payment.id);
   return res;
 }
 
@@ -729,7 +735,7 @@ export async function removePayment(ctx: OrgContext, paymentId: string, reason: 
   assertCan(ctx, "payments.remove");
   const why = z.string().trim().min(2, "Say why the payment is removed").max(500).parse(reason);
   const pay = await owned(ctx, invoicePayments, paymentId, "Payment");
-  return db.transaction(async (tx) => {
+  const after = await db.transaction(async (tx) => {
     const inv = await lockInvoice(ctx, tx, pay.invoiceId);
     const [cur] = await tx.select().from(invoicePayments).where(inOrg(ctx, invoicePayments, eq(invoicePayments.id, pay.id))).for("update");
     if (!cur || cur.status !== "recorded") throw invalid("This payment was already removed.");
@@ -739,6 +745,8 @@ export async function removePayment(ctx: OrgContext, paymentId: string, reason: 
     await audit(ctx, "invoice.payment_remove", { type: "invoice", id: inv.id }, { projectId: inv.projectId, number: inv.number, paymentId: pay.id, amount: pay.amount, method: pay.method, source: pay.source, reason: why, status: u.status }, tx);
     return u;
   });
+  await afterPaymentChange(ctx.orgId, pay.id);
+  return after;
 }
 
 /* ═══════════════════════ Client link ═══════════════════════ */

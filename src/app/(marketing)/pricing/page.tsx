@@ -29,6 +29,7 @@ const FEATURE_LABELS: Record<keyof PlanLimits["features"], string> = {
   permissions: "Roles & permissions",
   invoicing: "Estimates, invoices & payment tracking",
   onlinePayments: "Online invoice payments (your own Stripe account)",
+  accountingSync: "QuickBooks Online sync (invoices & payments)",
 };
 
 const RECOMMENDED = "pro";

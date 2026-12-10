@@ -255,7 +255,7 @@ export const customers = pgTable(
     region: text("region"),
     postalCode: text("postal_code"),
     notes: text("notes"),
-    /** Accounting sync (e.g. QuickBooks Online): provider name + the provider's customer id. Not used yet. */
+    /** Accounting sync (e.g. QuickBooks Online): provider name + the provider's customer id. Written by the QuickBooks sync (src/server/integrations/quickbooks). */
     externalProvider: text("external_provider"),
     externalId: text("external_id"),
     externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
@@ -972,7 +972,7 @@ export const signatureRequests = pgTable(
 /* ───────────────────────────── Invoicing ───────────────────────────── */
 
 const externalRef = () => ({
-  /** Accounting sync (e.g. "quickbooks"): provider + the provider's id for this record. Not used yet. */
+  /** Accounting sync (e.g. "quickbooks"): provider + the provider's id for this record. Written by the QuickBooks sync. */
   externalProvider: text("external_provider"),
   externalId: text("external_id"),
   externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
@@ -1031,6 +1031,8 @@ export const invoices = pgTable(
     ...externalRef(),
     /** QuickBooks-style optimistic-concurrency token of the external record. */
     externalSyncToken: text("external_sync_token"),
+    /** sha256 of the last payload pushed to the accounting system (skip no-op updates). */
+    externalSyncHash: text("external_sync_hash"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -1195,9 +1197,9 @@ export const scheduleEventAssignees = pgTable(
 );
 
 /**
- * Per-user mapping of an event to a copy in an external calendar (e.g. Google Calendar two-way
- * sync, not built yet). One row per (event, user, provider) so each crew member's own calendar
- * can hold the event; etag/syncedAt support incremental sync. Unused until a sync ships.
+ * Per-user mapping of an event to a copy in an external calendar (Google Calendar push sync,
+ * src/server/integrations/google). One row per (event, user, provider) so each crew member's own
+ * calendar can hold the event; etag is sent as If-Match on updates.
  */
 export const scheduleEventSync = pgTable(
   "schedule_event_sync",
@@ -1434,6 +1436,86 @@ export const jobs = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("jobs_ready_idx").on(t.status, t.runAt)],
+);
+
+/* ───────────────────────────── Integrations ───────────────────────────── */
+
+/**
+ * Connections to outside services (src/server/integrations). QuickBooks Online is org-level
+ * (user_id null, one per org); Google Calendar is per person (one per org × user). OAuth tokens are
+ * stored ONLY encrypted (AES-256-GCM, src/server/integrations/crypto.ts; `key_id` names the key that
+ * encrypted them). Disconnecting revokes the tokens at the provider and clears them here; the row
+ * stays (status "disconnected") so history and mappings survive a reconnect.
+ * status: connected | needs_reauth (refresh token rejected) | disconnected.
+ */
+export const integrationConnections = pgTable(
+  "integration_connections",
+  {
+    id: id(),
+    orgId: orgRef(),
+    provider: text("provider").notNull(), // quickbooks | google_calendar
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("connected"),
+    /** QuickBooks realmId (company id) / Google account subject. */
+    externalAccountId: text("external_account_id"),
+    /** QuickBooks company name / Google account email (shown as "Connected as …"). */
+    externalAccountName: text("external_account_name"),
+    /** sandbox | production (QuickBooks); null for Google. */
+    environment: text("environment"),
+    scopes: text("scopes"),
+    accessTokenEnc: text("access_token_enc"),
+    refreshTokenEnc: text("refresh_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    tokenRefreshedAt: timestamp("token_refreshed_at", { withTimezone: true }),
+    keyId: text("key_id"),
+    /** Provider settings: QuickBooks { itemId, itemName, incomeAccountName, taxMode, country, autoSync }, Google { calendarId, calendarName, timeZone }. */
+    settings: jsonb("settings").notNull().default({}),
+    connectedBy: uuid("connected_by").references(() => users.id, { onDelete: "set null" }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    disconnectedAt: timestamp("disconnected_at", { withTimezone: true }),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("integration_connections_org_uq").on(t.orgId, t.provider).where(sql`user_id is null`),
+    uniqueIndex("integration_connections_user_uq").on(t.orgId, t.provider, t.userId).where(sql`user_id is not null`),
+    index("integration_connections_provider_idx").on(t.provider, t.status),
+  ],
+);
+
+/**
+ * One row per sync attempt of one record (shown on the Integrations screen and the invoice badge).
+ * direction is always "push" today (Paporwerk → provider). status: pending | success | warning |
+ * retrying | failed | skipped. entity_type: customer | invoice | payment | event | calendar | connection.
+ */
+export const integrationSyncLog = pgTable(
+  "integration_sync_log",
+  {
+    id: id(),
+    orgId: orgRef(),
+    connectionId: uuid("connection_id").references(() => integrationConnections.id, { onDelete: "set null" }),
+    provider: text("provider").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id"),
+    /** Human label at the time (e.g. "INV-0007", event title). */
+    entityLabel: text("entity_label"),
+    direction: text("direction").notNull().default("push"),
+    action: text("action"), // create | update | void | delete | match | backfill | refresh
+    status: text("status").notNull().default("pending"),
+    attempt: integer("attempt").notNull().default(1),
+    error: text("error"),
+    externalId: text("external_id"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("integration_sync_log_org_idx").on(t.orgId, t.provider, t.createdAt), index("integration_sync_log_entity_idx").on(t.orgId, t.entityType, t.entityId, t.createdAt)],
 );
 
 /** Fixed-window rate-limit counters (shared across instances, survive restarts). */
