@@ -15,7 +15,8 @@
     "db:push": "drizzle-kit push --force",
     "db:seed": "tsx scripts/seed.ts",
     "worker": "tsx --require ./scripts/worker-preload.cjs scripts/worker.ts",
-    "e2e": "tests/e2e/run.sh"
+    "e2e": "tests/e2e/run.sh",
+    "reminders": "tsx --require ./scripts/worker-preload.cjs scripts/sweep-reminders.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",

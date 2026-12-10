@@ -5,6 +5,7 @@ import { ROLE_RANK } from "@/lib/contracts/domain";
 import { getOrganization } from "@/server/services/organization";
 import { CompanyForm } from "@/components/settings/company-form";
 import { LogoUploader } from "@/components/settings/logo-uploader";
+import { allTimeZones } from "@/lib/schedule/time";
 
 export const metadata = { title: "Company profile" };
 
@@ -23,11 +24,12 @@ export default async function CompanyPage() {
       <LogoUploader url={o.logoUrl} canEdit={isAdmin} />
       <CompanyForm
         canEdit={isAdmin}
+        zones={allTimeZones()}
         values={{
           name: o.name, legalName: o.legalName, email: o.email, phone: o.phone, website: o.website,
           addressLine1: o.addressLine1, addressLine2: o.addressLine2, city: o.city, region: o.region, postalCode: o.postalCode, country: o.country,
           licenseText: o.licenseText, brandColor: o.brandColor ?? "#1F3A5F", documentFooter: o.documentFooter,
-          defaultTaxRatePct: o.defaultTaxRatePct, defaultMarkupPct: o.defaultMarkupPct, defaultWastePct: o.defaultWastePct, currency: o.currency,
+          defaultTaxRatePct: o.defaultTaxRatePct, defaultMarkupPct: o.defaultMarkupPct, defaultWastePct: o.defaultWastePct, currency: o.currency, timeZone: o.timeZone,
         }}
       />
     </div>

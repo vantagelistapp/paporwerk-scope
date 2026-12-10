@@ -99,6 +99,13 @@
       "when": 1796889295556,
       "tag": "0013_invoicing",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796898419117,
+      "tag": "0014_scheduling",
+      "breakpoints": true
     }
   ]
 }

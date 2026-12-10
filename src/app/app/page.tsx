@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { AlertTriangle, Bell, Building2, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, Receipt, UsersRound, X } from "lucide-react";
+import { AlertTriangle, Bell, Building2, CalendarDays, Camera, ChevronRight, FileText, Folder, ListChecks, Palette, Plus, Receipt, UsersRound, X } from "lucide-react";
+import { todaySchedule } from "@/server/services/schedule";
+import { MiniEventList, toCal } from "@/components/schedule/views";
+import { fmtDay } from "@/lib/schedule/time";
 import { invoiceDashboard } from "@/server/services/invoices";
 import { formatMoney } from "@/lib/calc/decimal";
 import { fmtIsoDate } from "@/lib/invoicing/terms";
@@ -26,14 +29,17 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const s = await requireSession();
   const { ctx, org } = s;
   const welcome = (await searchParams).welcome === "1";
-  const [stats, review, cover, recent, usage, invoices] = await Promise.all([
+  const [stats, review, cover, recent, usage, invoices, today] = await Promise.all([
     homeStats(ctx),
     reviewQueue(ctx),
     latestCoverPhoto(ctx),
     listProjects(ctx, { status: "active", limit: 4 }),
     usageThisMonth(ctx.orgId),
     invoiceDashboard(ctx),
+    todaySchedule(ctx),
   ]);
+  const todayEvents = today.events.map(toCal);
+  const todayOpen = todayEvents.filter((e) => e.status === "scheduled").length;
   const plan = planFor(ctx.plan);
   const gaps = brandingGaps(org);
   const office = can(ctx, "org.view"); // false for field techs: no reports, clients, company or plan rows
@@ -100,6 +106,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           ) : (
             <HomeRow href="/app/projects" icon={<ListChecks />} label="Scope Items" meta={plural(stats.scopeItems, "item")} />
           )}
+          <HomeRow href="/app/schedule" icon={<CalendarDays />} label="Schedule" meta={todayEvents.length ? `${todayEvents.length} today` : undefined} />
           {office && <HomeRow href="/app/documents" icon={<FileText />} label="Reports" meta={plural(stats.reports, "report")} />}
           {invoices && <HomeRow href="/app/invoices" icon={<Receipt />} label="Invoices" meta={invoices.openCount ? `${formatMoney(invoices.outstanding, invoices.currency)} open` : invoices.draftCount ? plural(invoices.draftCount, "draft") : undefined} metaClassName={invoices.overdueCount ? "font-medium text-danger" : undefined} />}
           {office && <HomeRow href="/app/properties" icon={<UsersRound />} label="Clients & Sites" meta={clientsMeta} />}
@@ -129,6 +136,20 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             </CardBody>
           </Card>
         )}
+
+        <Card data-testid="home-today">
+          <CardHeader
+            title={today.mine ? "Your day" : "Today"}
+            description={`${fmtDay(today.today, { weekday: "long", month: "long", day: "numeric" })}${todayEvents.length ? ` · ${todayOpen} to go` : ""}`}
+            action={<Link href="/app/schedule" className="inline-flex min-h-9 items-center text-sm font-medium text-brand">Schedule</Link>}
+          />
+          {todayEvents.length ? (
+            <div className="mt-2 border-t border-border"><MiniEventList events={todayEvents.slice(0, 6)} tz={today.tz} /></div>
+          ) : (
+            <CardBody className="pt-2 text-sm text-muted">Nothing scheduled today.{can(ctx, "schedule.edit") ? <> <Link href="/app/schedule" className="font-medium text-brand">Schedule a visit</Link></> : null}</CardBody>
+          )}
+          {todayEvents.length > 6 && <Link href="/app/schedule" className="block border-t border-border px-4 py-3 text-sm font-medium text-brand sm:px-5">{todayEvents.length - 6} more today</Link>}
+        </Card>
 
         {review.total > 0 && (
           <Card id="needs-review" className="scroll-mt-4 border-warning/40">

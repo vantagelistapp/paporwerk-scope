@@ -53,6 +53,17 @@ export const PERMISSIONS = {
   "templates.view": OFFICE,
   "templates.edit": EDITORS,
   "activity.view": ALL,
+  /**
+   * Schedule: everyone can open it. Field techs only see events they're assigned to or that belong
+   * to projects they're assigned to (tenancy.ts). Viewers read only.
+   */
+  "schedule.view": ALL,
+  /** Create, edit, reschedule, cancel and delete events; assign crew to them. */
+  "schedule.edit": EDITORS,
+  /** Mark an event completed. Field techs only for events they are assigned to (enforced in the service). */
+  "schedule.complete": CREW,
+  /** Calendar subscription of every event in the company (not only the ones I'm assigned to). */
+  "schedule.feedAll": OFFICE,
   "exports.project": OFFICE,
   "exports.org": ADMINS,
   "team.view": ALL,

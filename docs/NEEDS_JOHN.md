@@ -1,5 +1,21 @@
 # What needs John (six-feature build, Dec 2026)
 
+## Scheduling
+- **Nothing to buy or switch on.** Calendar subscriptions use a free private iCal link (Google / Apple / Outlook). Google Calendar two-way sync is not built; the `schedule_event_sync` table is ready for it (would need a Google Cloud OAuth app with the Calendar scope + Google's verification).
+- **Run the worker** (`npm run worker`, already a Railway service if you set one up) so reminders go out on time. Without it, reminders still go out, but only when someone is using the app (checked at most once a minute). Alternative: a Railway cron calling `npm run reminders` every minute.
+- Reminders are **in-app** only for now (bell + inbox). Push to phones plugs into `notify()` with the native app.
+- Decisions made on your behalf (say "fine" or change):
+  - Scheduling is on **every plan**. Assigning other people naturally needs a plan with team seats (Business).
+  - Who can do what: owner / admin / estimator schedule, edit, cancel, delete; **field techs** see only events they're on or on projects they're assigned to, and can mark their own events completed; viewers read only.
+  - **Scheduling a field tech on a project visit adds them to the project crew** (so they can open the job and capture). Removing them from the event does not remove them from the crew.
+  - Double booking is a **warning, never a block**. Back-to-back events don't count; an all-day work day overlaps any visit that day.
+  - Default reminder **1 hour before** (options: none, 15 min, 1 h, 1 day). All-day events remind relative to **7:00 am** on the day. A reminder whose time has already passed when the event is saved is not sent; one for an event that has already started is skipped.
+  - Notifications: crew get one when assigned, removed, when the time changes, when cancelled, and the reminder. The person making the change is never notified about their own change.
+  - Company time zone: set from the first scheduler's device, changeable in More → Company profile. Weeks start on **Sunday**.
+  - Calendar link: shown once (only a hash is stored); "Make a new link" kills the old one. Office roles may subscribe to the whole company schedule; field techs only their own events. Feeds cover 60 days back to a year ahead; cancelled events stay in the feed as cancelled so calendars remove them.
+  - Field techs' tab bar: the Activity tab became **Schedule** (Activity is still under More). The Home bell now opens Notifications (was Activity).
+- Real-device checks: subscribe to a calendar link on an iPhone and in Google Calendar; "Open in Maps" on iPhone/Android; "Add to calendar" download on iPhone Safari.
+
 ## Estimates & invoices
 - **Online payments (Stripe Connect) are built but OFF.** To switch on: Stripe platform account with Connect enabled, a Connect webhook, and the env vars in `docs/PAYMENTS_SETUP.md` (test mode first). Live keys stay refused until you set `BILLING_LIVE_APPROVED=true`. Needs your decision on Connect platform terms, fees (default: **no platform fee**) and who handles refunds/disputes (default: the contractor, in their own Stripe dashboard).
 - Until then contractors can save their own payment page link (Square, PayPal, QuickBooks…) shown as "Pay online", or record payments by hand.

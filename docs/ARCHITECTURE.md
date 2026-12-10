@@ -44,12 +44,13 @@ App (`src/app/app`, requires session):
 - `/app` Home dashboard
 - `/app/capture` Capture launcher (pick project / Quick Scope new)
 - `/app/projects`, `/app/projects/new`
-- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/invoices` (Estimates & invoices), `/documents`, `/activity`
+- `/app/projects/[id]` Overview; tabs: `/capture`, `/scope`, `/photos`, `/pricing`, `/punch`, `/change-orders`, `/invoices` (Estimates & invoices), `/schedule`, `/documents`, `/activity`
 - `/app/invoices` (all invoices, filters + totals), `/app/invoices/[invoiceId]`
+- `/app/schedule` (agenda / week / month), `/app/schedule/[eventId]`, `/app/schedule/subscribe` (private iCal link); `/app/notifications` (inbox); project tab `/app/projects/[id]/schedule`
 - `/app/properties`, `/app/properties/[id]`, `/app/customers`
 - `/app/documents` (all docs), `/app/documents/[docId]` (revisions, PDF, share)
 - `/app/more` (settings hub): `/app/more/company` (branding), `/app/more/templates`, `/app/more/plan` (plan & usage), `/app/more/payments` (invoice defaults, payment link, Stripe Connect), `/app/more/team`, `/app/more/export`, `/app/more/account`
-API: `/api/media/[...key]` (signed), `/api/invoices/[invoiceId]/pdf`, `/api/payments/webhook`, `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
+API: `/api/media/[...key]` (signed), `/api/calendar/[token].ics` (public, revocable token), `/api/schedule/[eventId]/ics`, `/api/notifications`, `/api/invoices/[invoiceId]/pdf`, `/api/payments/webhook`, `/api/uploads/photo`, `/api/uploads/audio`, `/api/documents/[revisionId]/pdf`, `/api/export/*`
 
 ## Service ownership (who edits what)
 | Lane | Owns |

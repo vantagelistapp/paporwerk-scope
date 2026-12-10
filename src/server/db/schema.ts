@@ -103,6 +103,12 @@ export const organizations = pgTable("organizations", {
   stripeConnectChargesEnabled: boolean("stripe_connect_charges_enabled").notNull().default(false),
   stripeConnectDetailsSubmitted: boolean("stripe_connect_details_submitted").notNull().default(false),
   stripeConnectUpdatedAt: timestamp("stripe_connect_updated_at", { withTimezone: true }),
+  /**
+   * IANA time zone the schedule's days are computed in (src/lib/schedule/time.ts). Null until set:
+   * the first scheduled event saves the scheduler's browser zone; editable in More → Company.
+   * Null reads as America/New_York.
+   */
+  timeZone: text("time_zone"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [uniqueIndex("organizations_stripe_customer_uq").on(t.stripeCustomerId), uniqueIndex("organizations_stripe_connect_uq").on(t.stripeConnectAccountId)]);
@@ -1123,6 +1129,152 @@ export const paymentEvents = pgTable(
     processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("payment_events_org_idx").on(t.orgId, t.processedAt)],
+);
+
+/* ───────────────────────────── Scheduling ───────────────────────────── */
+
+/**
+ * Calendar events: site visits, work days, inspections, estimate appointments, meetings
+ * (src/server/services/schedule.ts). Instants are UTC; days are computed in the org's time zone.
+ * All-day events span local midnight → local midnight (end exclusive). `sequence` increments on
+ * every time / status change (iCalendar SEQUENCE, so subscribed calendars replace the old copy).
+ * Reminders: `reminderAt` = start − reminderMinutes; `reminderSentAt` is set in the same
+ * transaction as the reminder notifications (never sent twice); a reschedule clears it.
+ * `seriesId` groups events created together by "repeat on the next N workdays".
+ */
+export const scheduleEvents = pgTable(
+  "schedule_events",
+  {
+    id: id(),
+    orgId: orgRef(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    type: text("type").notNull().default("site_visit"), // EventType
+    title: text("title").notNull(),
+    notes: text("notes"),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    allDay: boolean("all_day").notNull().default(false),
+    location: text("location"),
+    status: text("status").notNull().default("scheduled"), // scheduled | completed | cancelled
+    reminderMinutes: integer("reminder_minutes"),
+    reminderAt: timestamp("reminder_at", { withTimezone: true }),
+    reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
+    sequence: integer("sequence").notNull().default(0),
+    seriesId: uuid("series_id"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    completedBy: uuid("completed_by").references(() => users.id, { onDelete: "set null" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("schedule_events_org_time_idx").on(t.orgId, t.startsAt),
+    index("schedule_events_project_idx").on(t.orgId, t.projectId, t.startsAt),
+    index("schedule_events_reminder_idx").on(t.reminderAt).where(sql`reminder_sent_at is null and status = 'scheduled'`),
+  ],
+);
+
+/** Crew on an event (event × user). Tenant-scoped; visibility follows the event. */
+export const scheduleEventAssignees = pgTable(
+  "schedule_event_assignees",
+  {
+    id: id(),
+    orgId: orgRef(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => scheduleEvents.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("schedule_event_assignees_uq").on(t.eventId, t.userId), index("schedule_event_assignees_user_idx").on(t.orgId, t.userId)],
+);
+
+/**
+ * Per-user mapping of an event to a copy in an external calendar (e.g. Google Calendar two-way
+ * sync, not built yet). One row per (event, user, provider) so each crew member's own calendar
+ * can hold the event; etag/syncedAt support incremental sync. Unused until a sync ships.
+ */
+export const scheduleEventSync = pgTable(
+  "schedule_event_sync",
+  {
+    id: id(),
+    orgId: orgRef(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => scheduleEvents.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    externalProvider: text("external_provider").notNull(), // google | microsoft
+    externalCalendarId: text("external_calendar_id"),
+    externalId: text("external_id").notNull(),
+    externalEtag: text("external_etag"),
+    externalSyncedAt: timestamp("external_synced_at", { withTimezone: true }),
+    /** The event's `sequence` last pushed (detects local changes not yet synced). */
+    syncedSequence: integer("synced_sequence"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("schedule_event_sync_uq").on(t.eventId, t.userId, t.externalProvider),
+    uniqueIndex("schedule_event_sync_external_uq").on(t.userId, t.externalProvider, t.externalId),
+  ],
+);
+
+/**
+ * Private iCalendar subscription feeds (/api/calendar/<token>.ics). The raw token is shown once;
+ * only sha256("calendar:"+token) is stored. One active feed per user per org (regenerate revokes
+ * the previous one). scope: "mine" (events I'm assigned to) | "all" (every event I can see; office roles).
+ */
+export const calendarFeeds = pgTable(
+  "calendar_feeds",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    scope: text("scope").notNull().default("mine"),
+    lastAccessedAt: timestamp("last_accessed_at", { withTimezone: true }),
+    accessCount: integer("access_count").notNull().default(0),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("calendar_feeds_token_uq").on(t.tokenHash), uniqueIndex("calendar_feeds_active_uq").on(t.orgId, t.userId).where(sql`revoked_at is null`)],
+);
+
+/**
+ * In-app notifications (src/server/services/notifications.ts). The row IS the in-app delivery;
+ * other channels (push, later) are plugged into notify(). `dedupeKey` makes a notification
+ * idempotent per user (e.g. one reminder per event start time).
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    orgId: orgRef(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // schedule.assigned | schedule.unassigned | schedule.changed | schedule.cancelled | schedule.reminder | …
+    title: text("title").notNull(),
+    body: text("body"),
+    link: text("link"), // in-app path (/app/…)
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    dedupeKey: text("dedupe_key"),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("notifications_user_idx").on(t.userId, t.orgId, t.createdAt),
+    index("notifications_unread_idx").on(t.userId, t.orgId).where(sql`read_at is null`),
+    uniqueIndex("notifications_dedupe_uq").on(t.userId, t.dedupeKey).where(sql`dedupe_key is not null`),
+  ],
 );
 
 /* ───────────────────────────── Platform ───────────────────────────── */

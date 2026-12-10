@@ -1,4 +1,4 @@
-import { Bell, Building2, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
+import { Bell, BellRing, Building2, CalendarDays, CalendarSync, CreditCard, Sparkles, CircleHelp, Download, Gauge, LayoutTemplate, Palette, Receipt, ShieldAlert, UserCircle, Users, UsersRound } from "lucide-react";
 import { termsLabel } from "@/lib/invoicing/terms";
 import type { LucideIcon } from "lucide-react";
 import { requireSession } from "@/server/auth/session";
@@ -29,6 +29,14 @@ export default async function MorePage() {
         { href: "/app/more/plan", label: "Plan & usage", meta: plan.name, icon: Gauge, perm: "org.view" },
         { href: "/app/more/ai", label: "AI drafting", meta: s.org.aiDraftingEnabled ? "On" : "Off", icon: Sparkles, perm: "org.view" },
         { href: "/app/more/export", label: "Export data", icon: Download, perm: "org.view" },
+      ],
+    },
+    {
+      title: "Schedule",
+      items: [
+        { href: "/app/schedule", label: "Schedule", meta: "Visits & crew", icon: CalendarDays, perm: "schedule.view" },
+        { href: "/app/schedule/subscribe", label: "Calendar subscription", meta: "Google · Apple", icon: CalendarSync, perm: "schedule.view" },
+        { href: "/app/notifications", label: "Notifications", icon: BellRing },
       ],
     },
     {

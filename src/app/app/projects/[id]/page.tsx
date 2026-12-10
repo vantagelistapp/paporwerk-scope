@@ -17,6 +17,9 @@ import { listChangeOrders } from "@/server/services/change-orders";
 import { getContractSummary } from "@/server/services/contract";
 import { formatMoney } from "@/lib/calc/decimal";
 import { loadProject } from "./_data";
+import { getOrgTimeZone, projectEvents } from "@/server/services/schedule";
+import { fmtDay, fmtTime, dayKey, relativeDayLabel } from "@/lib/schedule/time";
+import { CalendarDays } from "lucide-react";
 
 type Tab = "items" | "photos" | "notes";
 const TABS: Tab[] = ["items", "photos", "notes"];
@@ -32,13 +35,16 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const showMoney = can(ctx, "changeOrders.view") && can(ctx, "pricing.view");
   const base = `/app/projects/${id}`;
 
-  const [items, counts, cos, crew, crewChoices] = await Promise.all([
+  const [items, counts, cos, crew, crewChoices, visits, tz] = await Promise.all([
     listScopeItems(ctx, id),
     photoCounts(ctx, id),
     showMoney ? listChangeOrders(ctx, id) : Promise.resolve(null),
     listProjectCrew(ctx, id),
     can(ctx, "projects.assignCrew") ? crewOptions(ctx, id) : Promise.resolve(null),
+    projectEvents(ctx, id, { limit: 20 }),
+    getOrgTimeZone(ctx),
   ]);
+  const upcoming = visits.filter((v) => v.event.status === "scheduled");
   const contract = cos ? await getContractSummary(ctx, id, cos.map((x) => ({ status: x.changeOrder.status, total: x.total, scheduleImpactDays: x.changeOrder.scheduleImpactDays }))) : null;
   const photoTotal = Object.values(counts).reduce((a, b) => a + b, 0);
 
@@ -56,6 +62,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         options={crewChoices?.map((c) => ({ userId: c.userId, name: c.name, email: c.email, role: c.role, assigned: c.assigned })) ?? null}
         save={setProjectCrewAction.bind(null, id)}
       />
+      <ScheduleStrip href={`${base}/schedule`} next={upcoming[0] ? { title: upcoming[0].event.title, startsAt: upcoming[0].event.startsAt, allDay: upcoming[0].event.allDay } : null} count={upcoming.length} tz={tz} canSchedule={can(ctx, "schedule.edit")} />
       <nav aria-label="Project views" className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
         {tabs.map((t) => (
           <Link
@@ -78,6 +85,25 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {tab === "photos" && <PhotosTab base={base} projectId={id} editable={capture} />}
       {tab === "notes" && <NotesTab base={base} projectId={id} notes={project.notes ?? ""} editable={capture} />}
     </div>
+  );
+}
+
+/* ─────────── Schedule ─────────── */
+
+function ScheduleStrip({ href, next, count, tz, canSchedule }: { href: string; next: { title: string; startsAt: Date; allDay: boolean } | null; count: number; tz: string; canSchedule: boolean }) {
+  if (!next && !canSchedule) return null;
+  const today = dayKey(new Date(), tz);
+  const day = next ? dayKey(next.startsAt, tz) : null;
+  const when = next && day ? `${relativeDayLabel(day, today) === fmtDay(day, { weekday: "long", month: "short", day: "numeric" }) ? fmtDay(day) : relativeDayLabel(day, today)}${next.allDay ? "" : ` · ${fmtTime(next.startsAt, tz)}`}` : null;
+  return (
+    <Link href={href} data-testid="project-schedule-strip" className="mb-3 flex min-h-14 items-center gap-3 rounded-2xl border border-border bg-surface px-3.5 py-2 shadow-card hover:border-border-strong">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"><CalendarDays className="size-5" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold">{next ? `Next: ${when}` : "Schedule"}</span>
+        <span className="block truncate text-[13px] text-muted">{next ? `${next.title}${count > 1 ? ` · ${count - 1} more coming up` : ""}` : "No visits scheduled — schedule one"}</span>
+      </span>
+      <ChevronRight className="size-5 shrink-0 text-muted" />
+    </Link>
   );
 }
 
